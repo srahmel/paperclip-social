@@ -1,0 +1,27 @@
+{
+  "name": "@srahmel/paperclip-social",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Publish approved personal LinkedIn posts directly from Paperclip",
+  "engines": { "node": ">=22" },
+  "files": ["dist/"],
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test tests/*.test.mjs"
+  },
+  "paperclipPlugin": {
+    "manifest": "./dist/manifest.js",
+    "worker": "./dist/worker.js",
+    "ui": "./dist/ui/"
+  },
+  "dependencies": { "@paperclipai/plugin-sdk": "2026.1117.0" },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "esbuild": "^0.28.0",
+    "typescript": "^5.9.0"
+  },
+  "peerDependencies": { "react": ">=18" }
+}
