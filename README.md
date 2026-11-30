@@ -14,10 +14,19 @@ Install the built repository directory in Paperclip’s Plugin Manager using its
 
 ## Connect a personal LinkedIn profile
 
-1. In the LinkedIn Developer Portal, enable **Share on LinkedIn** and **Sign In with LinkedIn using OpenID Connect** on your own app. Obtain a member OAuth access token with `w_member_social`, `openid`, and `profile`. You can generate the token in the developer portal where available, or use your app’s [LinkedIn OAuth authorization flow](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow).
-2. Add the token directly to **Paperclip Secrets** for the company that will publish. The plugin resolves the reference at call time. Replace the secret when the token expires or is revoked. This version uses a manually provisioned token.
-3. Open **Paperclip Social → Publisher setup** to see your Paperclip user ID. In the plugin’s company configuration, set **Authorized Paperclip user ID** and select the token under **LinkedIn access token secret**. The API version defaults to `202608`. Set a supported version when LinkedIn retires it.
-4. Paste a draft in **Paperclip Social**, add a PNG or JPEG up to 5 MiB and alt text if needed, then choose **Review LinkedIn post**. Check the destination profile and exact preview. **Approve and publish on LinkedIn** sends the public post. Paperclip displays the link when LinkedIn confirms it.
+### Get the token from LinkedIn
+
+1. Open [LinkedIn My Apps](https://www.linkedin.com/developers/apps) and select or create your own developer app. On its **Products** tab, enable **Share on LinkedIn** and **Sign In with LinkedIn using OpenID Connect**.
+2. Open the [LinkedIn Token Generator](https://www.linkedin.com/developers/tools/oauth/token-generator), select the same app, and choose the **3-legged OAuth** flow. Select `w_member_social` for posting, `openid` and `profile` for checking your personal profile before publishing. If a scope is missing, check that you enabled its product for the selected app.
+3. Authorize the request while signed in to the personal LinkedIn profile you want to use. Copy the **Access Token** from the token details. LinkedIn shows its expiration there. If the generator is unavailable for your app, use LinkedIn's [authorization code flow](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow).
+
+### Select it in Paperclip
+
+1. In the Paperclip company that will publish, save the token in **Secrets**, for example as `LinkedIn publishing token`.
+2. Open **Paperclip Social → Publisher setup → Show my Paperclip user ID**. In the plugin’s company configuration, enter that ID in **Authorized Paperclip user ID**. Select the saved secret under **LinkedIn access token secret**. Leave the API version at its default unless LinkedIn requires a different supported version.
+3. Paste a draft in **Paperclip Social**, add a PNG or JPEG up to 5 MiB and alt text if needed, then choose **Review LinkedIn post**. Check the destination profile and exact preview. **Approve and publish on LinkedIn** sends the public post. Paperclip displays the link when LinkedIn confirms it.
+
+The plugin reads the token through the company secret. When the token expires or is revoked, generate a new access token and replace the value of the same secret. Keep the secret binding on the latest version to use the replacement automatically.
 
 Draft composition is session-local. The plugin stores revision fingerprints and publication state, so an identical approved revision for the same company, publisher, and LinkedIn profile is submitted at most once after a confirmed or uncertain result. If the API does not confirm the result, check the LinkedIn profile before trying a new revision. The publishing action requires the configured human; agent calls are rejected. Any change to post text, image, alt text, or LinkedIn identity requires a fresh review.
 

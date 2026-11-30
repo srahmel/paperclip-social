@@ -96,7 +96,22 @@ function Composer({ companyId }: { companyId?: string | null }) {
       </div>
       <details>
         <summary>Publisher setup</summary>
-        <p>Use your Paperclip user ID in the plugin configuration and bind your LinkedIn token as a company secret.</p>
+        <ol className="list-decimal space-y-2 py-2 pl-5">
+          <li>
+            Open <a className="underline" href="https://www.linkedin.com/developers/apps" target="_blank" rel="noreferrer">LinkedIn My Apps</a>.
+            On your app’s Products tab, enable Share on LinkedIn and Sign In with LinkedIn using OpenID Connect.
+          </li>
+          <li>
+            Open the <a className="underline" href="https://www.linkedin.com/developers/tools/oauth/token-generator" target="_blank" rel="noreferrer">LinkedIn Token Generator</a>.
+            Select your app, choose 3-legged OAuth, and select <code>w_member_social</code>, <code>openid</code>, and <code>profile</code>.
+            Authorize with the personal LinkedIn profile that should publish.
+          </li>
+          <li>
+            Save the Access Token in this company’s Paperclip Secrets, then select that secret in the plugin
+            configuration. When it expires, replace the value in the same secret.
+          </li>
+          <li>Use the ID below in the plugin’s Authorized Paperclip user ID field.</li>
+        </ol>
         <button type="button" className="rounded border px-3 py-1" disabled={busy}
           onClick={() => void act(async () => setUserId((await identify({ companyId }) as { userId: string }).userId))}>
           Show my Paperclip user ID
