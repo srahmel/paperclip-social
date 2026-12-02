@@ -102,9 +102,10 @@ function Composer({ companyId }: { companyId?: string | null }) {
             On your app’s Products tab, enable Share on LinkedIn and Sign In with LinkedIn using OpenID Connect.
           </li>
           <li>
-            Open the <a className="underline" href="https://www.linkedin.com/developers/tools/oauth/token-generator" target="_blank" rel="noreferrer">LinkedIn Token Generator</a>.
-            Select your app, choose 3-legged OAuth, and select <code>w_member_social</code>, <code>openid</code>, and <code>profile</code>.
-            Authorize with the personal LinkedIn profile that should publish.
+            Obtain a member access token with <code>w_member_social</code>, <code>openid</code>, and <code>profile</code>.
+            If the <a className="underline" href="https://www.linkedin.com/developers/tools/oauth/token-generator" target="_blank" rel="noreferrer">Token Generator</a> is visible in your Developer Portal, select your app and 3-legged OAuth there.
+            Otherwise, use LinkedIn’s <a className="underline" href="https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow" target="_blank" rel="noreferrer">authorization code flow</a> with your app’s own HTTPS callback.
+            In either case, authorize with the personal LinkedIn profile that should publish. This plugin does not host the OAuth callback.
           </li>
           <li>
             Save the Access Token in this company’s Paperclip Secrets, then select that secret in the plugin

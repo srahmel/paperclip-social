@@ -16,9 +16,15 @@ Install the built repository directory in Paperclip’s Plugin Manager using its
 
 ### Get the token from LinkedIn
 
-1. Open [LinkedIn My Apps](https://www.linkedin.com/developers/apps) and select or create your own developer app. On its **Products** tab, enable **Share on LinkedIn** and **Sign In with LinkedIn using OpenID Connect**.
-2. Open the [LinkedIn Token Generator](https://www.linkedin.com/developers/tools/oauth/token-generator), select the same app, and choose the **3-legged OAuth** flow. Select `w_member_social` for posting, `openid` and `profile` for checking your personal profile before publishing. If a scope is missing, check that you enabled its product for the selected app.
-3. Authorize the request while signed in to the personal LinkedIn profile you want to use. Copy the **Access Token** from the token details. LinkedIn shows its expiration there. If the generator is unavailable for your app, use LinkedIn's [authorization code flow](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow).
+Open [LinkedIn My Apps](https://www.linkedin.com/developers/apps) and select or create your own developer app. On its **Products** tab, enable **Share on LinkedIn** and **Sign In with LinkedIn using OpenID Connect**. The requested scopes are `w_member_social` for posting and `openid` and `profile` for checking your personal profile before publishing.
+
+If the [LinkedIn Token Generator](https://www.linkedin.com/developers/tools/oauth/token-generator) is visible in your signed-in Developer Portal, select your app, choose **3-legged OAuth**, and select those three scopes. Authorize with the personal LinkedIn profile that should publish and copy the **Access Token** from the token details. The generator is an optional shortcut.
+
+If the generator does not display a form, follow LinkedIn’s [authorization code flow](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow) directly:
+
+1. Register an HTTPS callback you control under **Auth → Authorized redirect URLs for your app**. Paperclip Social expects an existing token and does not provide an OAuth callback.
+2. Send your browser to LinkedIn’s authorization endpoint with your app’s client ID, registered callback, the three scopes, and a random state value. Sign in with the personal profile that should publish and approve the request.
+3. Check the returned state in your callback. Exchange the returned authorization code for an access token from your own server using the client secret and the same callback URL. The LinkedIn response contains `access_token` and `expires_in`. Keep the client secret and the access token out of Git and logs.
 
 ### Select it in Paperclip
 
