@@ -1,6 +1,6 @@
 {
   "name": "@srahmel/paperclip-social",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "description": "Publish approved personal LinkedIn posts directly from Paperclip",
@@ -8,10 +8,12 @@
     "node": ">=22"
   },
   "files": [
-    "dist/"
+    "dist/",
+    "scripts/linkedin-token.mjs"
   ],
   "scripts": {
     "build": "node build.mjs",
+    "linkedin:token": "node scripts/linkedin-token.mjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test tests/*.test.mjs"
   },

@@ -20,11 +20,12 @@ Open [LinkedIn My Apps](https://www.linkedin.com/developers/apps) and select or 
 
 If the [LinkedIn Token Generator](https://www.linkedin.com/developers/tools/oauth/token-generator) is visible in your signed-in Developer Portal, select your app, choose **3-legged OAuth**, and select those three scopes. Authorize with the personal LinkedIn profile that should publish and copy the **Access Token** from the token details. The generator is an optional shortcut.
 
-If the generator does not display a form, follow LinkedIn’s [authorization code flow](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow) directly:
+### Use the local sign-in helper
 
-1. Register an HTTPS callback you control under **Auth → Authorized redirect URLs for your app**. Paperclip Social expects an existing token and does not provide an OAuth callback.
-2. Send your browser to LinkedIn’s authorization endpoint with your app’s client ID, registered callback, the three scopes, and a random state value. Sign in with the personal profile that should publish and approve the request.
-3. Check the returned state in your callback. Exchange the returned authorization code for an access token from your own server using the client secret and the same callback URL. The LinkedIn response contains `access_token` and `expires_in`. Keep the client secret and the access token out of Git and logs.
+1. In your LinkedIn app, open **Auth → OAuth 2.0 settings → Authorized redirect URLs for your app**. Add and save `http://localhost:18768/login` exactly as written. LinkedIn documents this loopback setup in its [OAuth sample](https://learn.microsoft.com/en-us/linkedin/shared/authentication/sample-applications).
+2. From the repository directory on your computer, run `npm run linkedin:token`. Open the URL it prints in a browser on the same computer. The helper is available only through the loopback interface and expires after ten minutes.
+3. Enter your **Client ID** and **Client Secret** on that local page, then choose **Continue to LinkedIn**. Sign in with the personal profile you want to use and approve the three scopes. The local helper exchanges the callback code directly with LinkedIn and displays the access token once.
+4. Save the displayed token in Paperclip Secrets and close the helper tab. The helper keeps credentials in memory during the flow and exits after serving the result.
 
 ### Select it in Paperclip
 

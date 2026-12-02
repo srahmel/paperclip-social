@@ -3,7 +3,7 @@ import type { PaperclipPluginManifestV1 } from "@paperclipai/plugin-sdk";
 const manifest: PaperclipPluginManifestV1 = {
   id: "srahmel.paperclip-social",
   apiVersion: 1,
-  version: "0.1.2",
+  version: "0.1.3",
   displayName: "Paperclip Social",
   description: "Review and publish personal LinkedIn posts directly from Paperclip.",
   author: "Encurio",
@@ -22,7 +22,7 @@ const manifest: PaperclipPluginManifestV1 = {
         type: "object",
         format: "secret-ref",
         title: "LinkedIn access token secret",
-        description: "Use a member access token from your own LinkedIn app with w_member_social, openid, and profile. Save it in this company's Paperclip Secrets and select it here. Publisher setup links to LinkedIn's authorization code flow and to the optional Token Generator, if it is visible in your Developer Portal.",
+        description: "Use a member access token from your own LinkedIn app with w_member_social, openid, and profile. Save it in this company's Paperclip Secrets and select it here. Publisher setup links to the repository's local sign-in helper.",
         properties: {
           type: { const: "secret_ref" },
           secretId: { type: "string", format: "uuid" },

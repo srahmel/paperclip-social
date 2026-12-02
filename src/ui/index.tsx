@@ -104,8 +104,8 @@ function Composer({ companyId }: { companyId?: string | null }) {
           <li>
             Obtain a member access token with <code>w_member_social</code>, <code>openid</code>, and <code>profile</code>.
             If the <a className="underline" href="https://www.linkedin.com/developers/tools/oauth/token-generator" target="_blank" rel="noreferrer">Token Generator</a> is visible in your Developer Portal, select your app and 3-legged OAuth there.
-            Otherwise, use LinkedIn’s <a className="underline" href="https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow" target="_blank" rel="noreferrer">authorization code flow</a> with your app’s own HTTPS callback.
-            In either case, authorize with the personal LinkedIn profile that should publish. This plugin does not host the OAuth callback.
+            Otherwise, follow the <a className="underline" href="https://github.com/srahmel/paperclip-social#use-the-local-sign-in-helper" target="_blank" rel="noreferrer">local sign-in helper instructions</a>.
+            In either case, authorize with the personal LinkedIn profile that should publish.
           </li>
           <li>
             Save the Access Token in this company’s Paperclip Secrets, then select that secret in the plugin
