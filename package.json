@@ -1,6 +1,6 @@
 {
   "name": "@srahmel/paperclip-social",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Publish approved personal LinkedIn posts directly from Paperclip",

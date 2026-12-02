@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
-import manifest from "../dist/manifest.js";
-import plugin from "../dist/worker.js";
+const build = process.env.PAPERCLIP_SOCIAL_TEST_BUILD || "../dist";
+const { default: manifest } = await import(`${build}/manifest.js`);
+const { default: plugin } = await import(`${build}/worker.js`);
 
 const owner = { companyId: "company", actor: { type: "user", userId: "publisher" } };
 const tokenRef = { type: "secret_ref", secretId: "2a4bfd6b-90ab-4fbf-8c0c-ba576b9aa542" };
@@ -89,4 +90,61 @@ test("an unexpected upload address never receives the image or token", async t =
   const preview = await handle("preview", draft);
   await assert.rejects(handle("publish", { ...draft, revision: preview.revision }), /unexpected upload address/);
   assert.deepEqual(calls.map(call => call.url), [identityUrl, identityUrl, initUrl]);
+});
+
+test("the authorized publisher connects through the HTTPS Paperclip page and can publish on return", async t => {
+  const redirectUri = "https://paperclip.example.invalid/HUM/social";
+  const config = {
+    publisherUserId: "publisher",
+    linkedinClientId: "linkedin-app",
+    linkedinClientSecret: tokenRef,
+    linkedinRedirectUrl: redirectUri,
+  };
+  const host = createTestHarness({ manifest, config });
+  let exchanges = 0;
+  t.mock.method(host.ctx.secrets, "resolve", async (ref, options) => {
+    assert.deepEqual(ref, tokenRef);
+    assert.equal(options.configPath, "linkedinClientSecret");
+    return "fixture-client-secret";
+  });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "https://www.linkedin.com/oauth/v2/accessToken") {
+      exchanges++;
+      assert.equal(init.redirect, "error");
+      assert.equal(init.body.get("code"), "fixture-code");
+      assert.equal(init.body.get("redirect_uri"), redirectUri);
+      assert.equal(init.body.get("client_secret"), "fixture-client-secret");
+      return Response.json({ access_token: "fixture-access-token", expires_in: 600 });
+    }
+    assert.equal(init.headers.Authorization, "Bearer fixture-access-token");
+    if (url === identityUrl) return Response.json({ sub: "member", name: "Example Member" });
+    assert.equal(url, postsUrl);
+    return new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:456" } });
+  });
+  await plugin.definition.setup(host.ctx);
+  const action = (key, params = {}, actor = owner) => host.performAction(key, params, actor);
+  assert.equal((await action("linkedin-connection")).status, "disconnected");
+  await assert.rejects(action("linkedin-oauth-start", { pageUrl: redirectUri }, {
+    companyId: "company", actor: { type: "agent" },
+  }), /signed-in/);
+  await assert.rejects(action("linkedin-oauth-start", { pageUrl: "https://wrong.example.invalid/HUM/social" }), /exact HTTPS/);
+  const link = new URL((await action("linkedin-oauth-start", { pageUrl: redirectUri })).url);
+  assert.equal(link.origin, "https://www.linkedin.com");
+  assert.equal(link.searchParams.get("redirect_uri"), redirectUri);
+  assert.equal(link.searchParams.get("scope"), "w_member_social openid profile");
+  assert.equal(link.searchParams.has("client_secret"), false);
+  const params = { state: link.searchParams.get("state"), code: "fixture-code", pageUrl: redirectUri };
+  await assert.rejects(action("linkedin-oauth-complete", { ...params, state: "x".repeat(43) }), /expired or was already used/);
+  assert.equal(exchanges, 0);
+  const result = await action("linkedin-oauth-complete", params);
+  assert.equal(result.memberName, "Example Member");
+  assert.equal(JSON.stringify(result).includes("fixture-access-token"), false);
+  await assert.rejects(action("linkedin-oauth-complete", params), /expired or was already used/);
+  assert.equal(exchanges, 1);
+  const persisted = host.getState({ scopeKind: "company", scopeId: "company", stateKey: "oauth:connection:publisher" });
+  assert.ok(persisted.value.ciphertext);
+  assert.equal(JSON.stringify(persisted).includes("fixture-access-token"), false);
+  assert.equal((await action("linkedin-connection")).status, "connected");
+  const preview = await action("preview", text);
+  assert.match((await action("publish", { ...text, revision: preview.revision })).url, /share:456/);
 });

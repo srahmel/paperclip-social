@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useHostNavigation, usePluginAction, type PluginPageProps } from "@paperclipai/plugin-sdk/ui";
 
 type Review = {
@@ -26,15 +26,120 @@ export function SocialPage({ context }: PluginPageProps) {
   return <Composer key={context.companyId ?? "global"} companyId={context.companyId} />;
 }
 
-function Composer({ companyId }: { companyId?: string | null }) {
+type ConnectionStatus = {
+  status: "unconfigured" | "disconnected" | "manual" | "connected" | "expired";
+  memberName?: string;
+  expiresAt?: number;
+};
+
+function PublisherSetup({ companyId }: { companyId: string }) {
   const identify = usePluginAction("who-am-i");
+  const status = usePluginAction("linkedin-connection");
+  const start = usePluginAction("linkedin-oauth-start");
+  const complete = usePluginAction("linkedin-oauth-complete");
+  const initialized = useRef(false);
+  const [userId, setUserId] = useState<string>();
+  const [connection, setConnection] = useState<ConnectionStatus>();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [returned, setReturned] = useState(false);
+  const pageUrl = typeof window === "undefined" ? "" : `${window.location.origin}${window.location.pathname}`;
+
+  async function act(operation: () => Promise<void>) {
+    setMessage("");
+    setBusy(true);
+    try {
+      await operation();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "LinkedIn setup could not be completed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (initialized.current) return;
+    initialized.current = true;
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get("code");
+    const state = url.searchParams.get("state");
+    const error = url.searchParams.get("error");
+    if (code !== null || state !== null || error !== null) {
+      setReturned(true);
+      for (const key of ["code", "state", "error", "error_description"]) url.searchParams.delete(key);
+      window.history.replaceState(window.history.state, "", url);
+      void act(async () => {
+        if (error || !code || !state) {
+          setConnection(await status({ companyId }) as ConnectionStatus);
+          throw new Error("LinkedIn did not authorize this request. Check the app permissions and try again.");
+        }
+        try {
+          setConnection(await complete({ companyId, code, state, pageUrl }) as ConnectionStatus);
+        } catch (error) {
+          setConnection(await status({ companyId }) as ConnectionStatus);
+          throw error;
+        }
+      });
+    } else {
+      void act(async () => setConnection(await status({ companyId }) as ConnectionStatus));
+    }
+  }, [companyId, complete, pageUrl, status]);
+
+  function connect() {
+    void act(async () => {
+      const { url } = await start({ companyId, pageUrl }) as { url: string };
+      const destination = new URL(url);
+      if (destination.origin !== "https://www.linkedin.com" || destination.pathname !== "/oauth/v2/authorization") {
+        throw new Error("Paperclip did not receive a valid LinkedIn sign-in link.");
+      }
+      window.location.assign(destination.href);
+    });
+  }
+
+  return (
+    <details open={returned || (connection != null && connection.status !== "connected" && connection.status !== "manual") || undefined}>
+      <summary>Publisher setup</summary>
+      <ol className="list-decimal space-y-2 py-2 pl-5">
+        <li>
+          Under <a className="underline" href="https://www.linkedin.com/developers/apps" target="_blank" rel="noreferrer">LinkedIn My Apps</a>,
+          enable Share on LinkedIn and Sign In with LinkedIn using OpenID Connect for your app.
+          On the Auth tab, add the exact HTTPS redirect URL shown below.
+        </li>
+        <li>
+          In Paperclip Secrets, save your LinkedIn Client Secret. In the plugin configuration, select that
+          secret and enter your LinkedIn Client ID, the redirect URL, and your Paperclip user ID.
+        </li>
+        <li>Return here and choose Connect LinkedIn. Sign in with the personal profile that should publish.</li>
+      </ol>
+      <label className="block space-y-1">
+        <span>LinkedIn redirect URL</span>
+        <input className="block w-full rounded border bg-background p-2" value={pageUrl} readOnly />
+      </label>
+      <div className="flex flex-wrap gap-2 py-2">
+        <button type="button" className="rounded border px-3 py-1" disabled={busy}
+          onClick={() => void act(async () => setUserId((await identify({ companyId }) as { userId: string }).userId))}>
+          Show my Paperclip user ID
+        </button>
+        <button type="button" className="rounded border px-3 py-1" disabled={busy || !pageUrl.startsWith("https://")}
+          onClick={connect}>{connection?.status === "connected" ? "Reconnect LinkedIn" : "Connect LinkedIn"}</button>
+      </div>
+      {userId && <p><code>{userId}</code></p>}
+      {message && <p role="alert">{message}</p>}
+      {busy && <p role="status">Checking LinkedIn setup…</p>}
+      {connection?.status === "connected" && <p role="status">Connected as {connection.memberName}. Reconnect by {new Date(connection.expiresAt!).toLocaleDateString()}.</p>}
+      {connection?.status === "expired" && <p role="status">The LinkedIn connection expired or its app changed. Reconnect to publish.</p>}
+      {connection?.status === "manual" && <p role="status">Using a manually configured LinkedIn token.</p>}
+    </details>
+  );
+}
+
+function Composer({ companyId }: { companyId?: string | null }) {
   const preview = usePluginAction("preview");
   const publish = usePluginAction("publish");
   const [text, setText] = useState("");
   const [image, setImage] = useState<LocalImage>();
   const [alt, setAlt] = useState("");
   const [review, setReview] = useState<Review>();
-  const [userId, setUserId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [published, setPublished] = useState<string>();
@@ -94,31 +199,7 @@ function Composer({ companyId }: { companyId?: string | null }) {
         <h1 className="text-2xl font-semibold">Paperclip Social</h1>
         <p className="text-muted-foreground">Review a public post for your personal LinkedIn profile.</p>
       </div>
-      <details>
-        <summary>Publisher setup</summary>
-        <ol className="list-decimal space-y-2 py-2 pl-5">
-          <li>
-            Open <a className="underline" href="https://www.linkedin.com/developers/apps" target="_blank" rel="noreferrer">LinkedIn My Apps</a>.
-            On your app’s Products tab, enable Share on LinkedIn and Sign In with LinkedIn using OpenID Connect.
-          </li>
-          <li>
-            Obtain a member access token with <code>w_member_social</code>, <code>openid</code>, and <code>profile</code>.
-            If the <a className="underline" href="https://www.linkedin.com/developers/tools/oauth/token-generator" target="_blank" rel="noreferrer">Token Generator</a> is visible in your Developer Portal, select your app and 3-legged OAuth there.
-            Otherwise, follow the <a className="underline" href="https://github.com/srahmel/paperclip-social#use-the-local-sign-in-helper" target="_blank" rel="noreferrer">local sign-in helper instructions</a>.
-            In either case, authorize with the personal LinkedIn profile that should publish.
-          </li>
-          <li>
-            Save the Access Token in this company’s Paperclip Secrets, then select that secret in the plugin
-            configuration. When it expires, replace the value in the same secret.
-          </li>
-          <li>Use the ID below in the plugin’s Authorized Paperclip user ID field.</li>
-        </ol>
-        <button type="button" className="rounded border px-3 py-1" disabled={busy}
-          onClick={() => void act(async () => setUserId((await identify({ companyId }) as { userId: string }).userId))}>
-          Show my Paperclip user ID
-        </button>
-        {userId && <p><code>{userId}</code></p>}
-      </details>
+      <PublisherSetup companyId={companyId} />
       {!review ? (
         <fieldset className="space-y-4" disabled={busy}>
           <label className="block space-y-1">
