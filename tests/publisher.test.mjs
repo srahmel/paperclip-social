@@ -14,21 +14,22 @@ const initUrl = "https://api.linkedin.com/rest/images?action=initializeUpload";
 const uploadUrl = "https://www.linkedin.com/dms-uploads/fake/uploaded-image/0?upload=temporary";
 const png = { base64: "iVBORw0KGgo=", mime: "image/png", altText: "A sample image" };
 
-async function setup(t, respond) {
+async function setup(t, respond, config = {}) {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     calls.push({ url, init });
     if (url === identityUrl) return Response.json({ sub: "member", name: "Example Member" });
     return respond(url, init);
   });
-  const host = createTestHarness({ manifest, config: { publisherUserId: "publisher", linkedinToken: tokenRef } });
+  const host = createTestHarness({ manifest, config: { publisherUserId: "publisher", linkedinToken: tokenRef, ...config } });
   t.mock.method(host.ctx.secrets, "resolve", async (ref, options) => {
     assert.deepEqual(ref, tokenRef);
     assert.deepEqual(options, { companyId: "company", configPath: "linkedinToken" });
     return "fixture-token";
   });
   await plugin.definition.setup(host.ctx);
-  return { calls, ctx: host.ctx, handle: (key, params, actor = owner) => host.performAction(key, params, actor) };
+  return { calls, ctx: host.ctx, handle: (key, params, actor = owner) => host.performAction(key, params, actor),
+    tool: (params, run) => host.executeTool("publish-task-post", params, run) };
 }
 
 test("only the configured human can preview, and changed drafts cannot publish", async t => {
@@ -133,6 +134,49 @@ test("an unexpected upload address never receives the image or token", async t =
   const preview = await handle("preview", draft);
   await assert.rejects(handle("publish", { ...draft, revision: preview.revision }), /unexpected upload address/);
   assert.deepEqual(calls.map(call => call.url), [identityUrl, identityUrl, initUrl]);
+});
+
+test("a delegated agent publishes directly from its active task and reuses the saved receipt", async t => {
+  let documentBody = text.commentary;
+  const { calls, ctx, handle, tool } = await setup(t, (url, init) => {
+    assert.equal(url, postsUrl);
+    assert.equal(JSON.parse(init.body).commentary, text.commentary);
+    return new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:789" } });
+  }, { publisherAgentIds: "sina, klara" });
+  const issueId = "aaaaaaaa-1111-4111-8111-111111111111";
+  const run = { agentId: "sina", runId: "active-run", companyId: "company", projectId: "" };
+  t.mock.method(ctx.issues, "get", async (id, companyId) => companyId === "company" ? ({
+    id, companyId, assigneeAgentId: "sina", status: "in_progress", checkoutRunId: "active-run",
+  }) : null);
+  t.mock.method(ctx.issues.documents, "get", async () => ({ body: documentBody, latestRevisionId: "first" }));
+  const params = { issueId, documentKey: "linkedin-post", commentary: "Ignored caller copy" };
+  assert.match((await tool(params, { ...run, agentId: "unlisted" })).error, /no LinkedIn publishing delegation/);
+  assert.match((await tool(params, { ...run, agentId: "klara" })).error, /active checkout run/);
+  assert.match((await tool(params, { ...run, runId: "wrong-run" })).error, /active checkout run/);
+  assert.match((await tool(params, { ...run, companyId: "elsewhere" })).error, /unavailable/);
+  assert.equal(calls.length, 0);
+  const posted = await tool(params, run);
+  assert.equal(posted.data.url, "https://www.linkedin.com/feed/update/urn:li:share:789/");
+  documentBody = "An edited task document";
+  assert.match((await tool(params, run)).content, /Already published/);
+  assert.equal((await handle("task-inputs", { issueId })).receipt.url, posted.data.url);
+  assert.equal(calls.filter(call => call.url === postsUrl).length, 1);
+});
+
+test("an agent cannot retry an uncertain task publication by editing its text", async t => {
+  const { calls, ctx, tool } = await setup(t, () => { throw new Error("Network interrupted"); }, { publisherAgentIds: "sina" });
+  let body = text.commentary;
+  const issueId = "aaaaaaaa-1111-4111-8111-111111111111";
+  const run = { agentId: "sina", runId: "active-run", companyId: "company", projectId: "" };
+  t.mock.method(ctx.issues, "get", async (id, companyId) => ({
+    id, companyId, assigneeAgentId: run.agentId, status: "in_progress", executionRunId: run.runId,
+  }));
+  t.mock.method(ctx.issues.documents, "get", async () => ({ body }));
+  const params = { issueId, documentKey: "linkedin-post" };
+  assert.match((await tool(params, run)).error, /did not confirm/);
+  body = "A different version";
+  assert.match((await tool(params, run)).error, /did not confirm the prior attempt/);
+  assert.equal(calls.filter(call => call.url === postsUrl).length, 1);
 });
 
 test("the authorized publisher connects through the HTTPS Paperclip page and can publish on return", async t => {

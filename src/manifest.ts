@@ -1,5 +1,22 @@
 import type { PaperclipPluginManifestV1 } from "@paperclipai/plugin-sdk";
 
+export const publishTaskTool = {
+  name: "publish-task-post",
+  displayName: "Publish task post to LinkedIn",
+  description: "Publish the final LinkedIn document and optional image from the agent's assigned, checked-out publication task. Returns the public LinkedIn URL and is safe to retry for the same document.",
+  parametersSchema: {
+    type: "object",
+    properties: {
+      issueId: { type: "string", description: "ID of the publication task checked out by this run." },
+      documentKey: { type: "string", description: "Key of the task document containing only the final public post text." },
+      attachmentId: { type: "string", description: "Optional ID of a PNG or JPEG attached to the same task." },
+      altText: { type: "string", description: "Required text alternative when publishing an image." },
+    },
+    required: ["issueId", "documentKey"],
+    additionalProperties: false,
+  },
+} satisfies NonNullable<PaperclipPluginManifestV1["tools"]>[number];
+
 const secretRefSchema = {
   type: "string",
   format: "secret-ref",
@@ -8,17 +25,18 @@ const secretRefSchema = {
 const manifest: PaperclipPluginManifestV1 = {
   id: "srahmel.paperclip-social",
   apiVersion: 1,
-  version: "0.3.0",
+  version: "0.4.0",
   displayName: "Paperclip Social",
   description: "Review and publish personal LinkedIn posts directly from Paperclip.",
   author: "Encurio",
   categories: ["connector"],
   capabilities: [
     "http.outbound", "secrets.read-ref", "plugin.state.read", "plugin.state.write",
-    "issues.read", "issue.documents.read", "issue.attachments.read",
+    "issues.read", "issue.documents.read", "issue.attachments.read", "agent.tools.register",
     "ui.page.register", "ui.sidebar.register", "ui.detailTab.register",
   ],
   entrypoints: { worker: "./dist/worker.js", ui: "./dist/ui" },
+  tools: [publishTaskTool],
   instanceConfigSchema: {
     type: "object",
     properties: {
@@ -26,6 +44,11 @@ const manifest: PaperclipPluginManifestV1 = {
         type: "string",
         title: "Authorized Paperclip user ID",
         description: "In the same company, open Paperclip Social → Publisher setup and choose Show my Paperclip user ID. Use the ID shown there.",
+      },
+      publisherAgentIds: {
+        type: "string",
+        title: "Authorized publishing agents",
+        description: "Comma-separated Paperclip agent IDs delegated to publish their assigned LinkedIn tasks using the connected profile.",
       },
       linkedinClientId: {
         type: "string",

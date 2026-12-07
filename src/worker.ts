@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { definePlugin, runWorker } from "@paperclipai/plugin-sdk";
 import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
 import { createPost, getMember, MAX_IMAGE_BYTES, UncertainPublication, uploadImage, type Image } from "./linkedin.js";
+import { publishTaskTool } from "./manifest.js";
 import { authorizationLink, exchangeCode, openToken, sealToken } from "./oauth.js";
 
 function parsePost(params: Record<string, unknown>) {
@@ -40,6 +41,8 @@ type PostState = {
   url?: string;
   imageId?: string;
 };
+
+type AgentPublication = { postKey: string; url?: string };
 
 type Publisher = ReturnType<typeof requireUser>;
 type Connection = {
@@ -86,7 +89,7 @@ const plugin = definePlugin({
       if (typeof key !== "string" || !key || key.length > 200) throw new Error("Choose a task document.");
       const document = await ctx.issues.documents.get(issueId, key, owner.companyId);
       if (!document) throw new Error("The task document is no longer available.");
-      return { body: document.body, version: digest(JSON.stringify([document.latestRevisionId, document.body])) };
+      return { key, body: document.body, version: digest(JSON.stringify([document.latestRevisionId, document.body])) };
     }
 
     async function taskDraft(owner: Publisher, params: Record<string, unknown>) {
@@ -194,6 +197,87 @@ const plugin = definePlugin({
         .digest("hex");
       return { scopeKind: "company" as const, scopeId: account.companyId, stateKey: `post:${hash}` };
     }
+
+    async function submit(draft: ReturnType<typeof parsePost>, account: Awaited<ReturnType<typeof publisher>>,
+      key: ReturnType<typeof draftKey>, previous: PostState) {
+      let imageId = previous.imageId;
+      if (draft.image && !imageId) {
+        imageId = await uploadImage(fetch, account.token, account.version, account.member.urn, draft.image);
+      }
+      const imageState = imageId ? { imageId } : {};
+      await ctx.state.set(key, { status: "sending", ...imageState });
+      let post;
+      try {
+        post = await createPost(fetch, account.token, account.version, account.member.urn, draft.commentary,
+          draft.image && imageId ? { id: imageId, altText: draft.image.altText } : undefined);
+      } catch (error) {
+        await ctx.state.set(key, { status: error instanceof UncertainPublication ? "uncertain" : "reviewed", ...imageState });
+        throw error;
+      }
+      await ctx.state.set(key, { status: "published", ...post });
+      return post;
+    }
+
+    ctx.tools.register(publishTaskTool.name, publishTaskTool, async (input, run) => {
+      try {
+        const config = await ctx.config.get(run.companyId);
+        const agents = typeof config.publisherAgentIds === "string" ? config.publisherAgentIds.split(",").map(id => id.trim()) : [];
+        if (!run.agentId || !run.runId || !run.companyId || !agents.includes(run.agentId) ||
+            typeof config.publisherUserId !== "string" || !config.publisherUserId) {
+          throw new Error("This Paperclip agent has no LinkedIn publishing delegation.");
+        }
+        const owner = { companyId: run.companyId, userId: config.publisherUserId };
+        const params = input as Record<string, unknown> | null;
+        const issue = await task(owner, params?.issueId);
+        if (issue.assigneeAgentId !== run.agentId || issue.status !== "in_progress" ||
+            (issue.checkoutRunId !== run.runId && issue.executionRunId !== run.runId)) {
+          throw new Error("Publish from the assigned LinkedIn task in its active checkout run.");
+        }
+        const document = await taskDocument(owner, issue.id, params?.documentKey);
+        const publicationKey = { ...taskReceipt(owner, issue.id), stateKey: `task-post:${issue.id}:${document.key}` };
+        const publicationLock = `${owner.companyId}:${publicationKey.stateKey}`;
+        if (sending.has(publicationLock)) throw new Error("This task document is already being published.");
+        sending.add(publicationLock);
+        try {
+          const reservation = await ctx.state.get(publicationKey) as AgentPublication | null;
+          const priorKey = reservation && { ...publicationKey, stateKey: reservation.postKey };
+          const prior = priorKey && await ctx.state.get(priorKey) as PostState | null;
+          if (prior?.status === "sending" || prior?.status === "uncertain") {
+            throw new Error("LinkedIn did not confirm the prior attempt. Check the profile before trying again.");
+          }
+          const publishedUrl = reservation?.url ?? (prior?.status === "published" ? prior.url : undefined);
+          if (publishedUrl && reservation) {
+            await ctx.state.set(publicationKey, { ...reservation, url: publishedUrl });
+            await ctx.state.set(taskReceipt(owner, issue.id), { url: publishedUrl });
+            return { content: `Already published on LinkedIn: ${publishedUrl}`, data: { url: publishedUrl } };
+          }
+          const { draft } = await taskDraft(owner, { ...params, documentVersion: document.version, commentary: document.body });
+          const account = await publisher({ owner, config });
+          const key = draftKey(account, draft);
+          const postLock = `${key.scopeId}:${key.stateKey}`;
+          if (sending.has(postLock)) throw new Error("This LinkedIn post is already being processed.");
+          sending.add(postLock);
+          try {
+            const previous = await ctx.state.get(key) as PostState | null;
+            if (previous?.status === "sending" || previous?.status === "uncertain") {
+              throw new Error("LinkedIn did not confirm the prior attempt. Check the profile before trying again.");
+            }
+            await ctx.state.set(publicationKey, { postKey: key.stateKey } satisfies AgentPublication);
+            const post = previous?.status === "published" ? previous : await submit(draft, account, key, previous ?? { status: "reviewed" });
+            if (!post.url) throw new Error("The publication has no confirmed LinkedIn link.");
+            await ctx.state.set(publicationKey, { postKey: key.stateKey, url: post.url } satisfies AgentPublication);
+            await ctx.state.set(taskReceipt(owner, issue.id), { url: post.url });
+            return { content: `Published on LinkedIn: ${post.url}`, data: { url: post.url } };
+          } finally {
+            sending.delete(postLock);
+          }
+        } finally {
+          sending.delete(publicationLock);
+        }
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : "LinkedIn publication failed." };
+      }
+    });
 
     ctx.actions.register("who-am-i", async (_params, context) => requireUser(context));
     ctx.actions.register("linkedin-connection", async (_params, context) => {
@@ -313,21 +397,7 @@ const plugin = definePlugin({
           throw new Error("This revision cannot be submitted again. Check the LinkedIn profile for a previous publication.");
         }
 
-        let imageId = previous.imageId;
-        if (draft.image && !imageId) {
-          imageId = await uploadImage(fetch, account.token, account.version, account.member.urn, draft.image);
-        }
-        const imageState = imageId ? { imageId } : {};
-        await ctx.state.set(key, { status: "sending", ...imageState });
-        let post;
-        try {
-          post = await createPost(fetch, account.token, account.version, account.member.urn, draft.commentary,
-            draft.image && imageId ? { id: imageId, altText: draft.image.altText } : undefined);
-        } catch (error) {
-          await ctx.state.set(key, { status: error instanceof UncertainPublication ? "uncertain" : "reviewed", ...imageState });
-          throw error;
-        }
-        await ctx.state.set(key, { status: "published", ...post });
+        const post = await submit(draft, account, key, previous);
         if (taskInput) await ctx.state.set(taskReceipt(account, taskInput.issueId), { url: post.url });
         return post;
       } finally {

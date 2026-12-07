@@ -1,6 +1,6 @@
 # Paperclip Social
 
-A self-hosted Paperclip plugin for publishing to a personal LinkedIn profile. It posts reviewed text and an optional PNG or JPEG directly through LinkedIn. The browser and Paperclip host exchange the draft for review. Outbound publishing requests go directly to LinkedIn's API and image upload endpoint.
+A self-hosted Paperclip plugin for publishing text and an optional PNG or JPEG directly to a personal LinkedIn profile. An authorized agent can publish from its assigned task. A separate composer supports manual publishing.
 
 ## Build and install
 
@@ -41,6 +41,14 @@ In the plugin configuration, enter your **Authorized Paperclip user ID** and sel
 Draft composition is session-local. The plugin stores revision fingerprints and publication state, so an identical approved revision for the same company, publisher, and LinkedIn profile is submitted at most once after a confirmed or uncertain result. If the API does not confirm the result, check the LinkedIn profile before trying a new revision. The publishing action requires the configured human; agent calls are rejected. Any change to post text, image, alt text, or LinkedIn identity requires a fresh review.
 
 ### Publish from a task
+
+#### Agent publishing
+
+Enter the delegated agents under **Authorized publishing agents** in the company plugin configuration. In Paperclip **Connectors**, enable **Paperclip Social** for those same agents and allow **Publish task post to LinkedIn**. The plugin uses the profile already connected by the configured publisher.
+
+The agent checks out its assigned publication task, writes a dedicated task document containing only the public text, and attaches any image to that task. It invokes `srahmel.paperclip-social:publish-task-post` with `issueId`, `documentKey`, and, for an image, `attachmentId` and `altText`. The worker reads the task assets directly and publishes without a manual review interaction. The task tab retains the public link and the tool returns it to the agent. Use a separate document key for each distinct post; retries for a published document return the original link. An uncertain submission is held for verification.
+
+#### Manual publishing
 
 Add the final post text to a task document and attach an optional PNG or JPEG to the same task. Open the task's **LinkedIn** tab, select the document and image, then review the public post. You can edit the text in the composer before review. **Approve and publish on LinkedIn** sends the reviewed version, and the task tab retains the LinkedIn link after publication. If the source document or attachment changes, review the updated version before publishing.
 
