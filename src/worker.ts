@@ -69,6 +69,62 @@ const plugin = definePlugin({
       return { owner, config };
     }
 
+    function taskReceipt(owner: Publisher, issueId: string) {
+      return { scopeKind: "company" as const, scopeId: owner.companyId, stateKey: `task:${issueId}:publication` };
+    }
+
+    async function task(owner: Publisher, issueId: unknown) {
+      if (typeof issueId !== "string" || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(issueId)) {
+        throw new Error("Open the LinkedIn tab from a Paperclip task.");
+      }
+      const issue = await ctx.issues.get(issueId, owner.companyId);
+      if (!issue || issue.companyId !== owner.companyId) throw new Error("This Paperclip task is unavailable.");
+      return issue;
+    }
+
+    async function taskDocument(owner: Publisher, issueId: string, key: unknown) {
+      if (typeof key !== "string" || !key || key.length > 200) throw new Error("Choose a task document.");
+      const document = await ctx.issues.documents.get(issueId, key, owner.companyId);
+      if (!document) throw new Error("The task document is no longer available.");
+      return { body: document.body, version: digest(JSON.stringify([document.latestRevisionId, document.body])) };
+    }
+
+    async function taskDraft(owner: Publisher, params: Record<string, unknown>) {
+      const issue = await task(owner, params.issueId);
+      const documentKey = params.documentKey ?? null;
+      let documentVersion: string | null = null;
+      if (documentKey !== null) {
+        const document = await taskDocument(owner, issue.id, documentKey);
+        if (document.version !== params.documentVersion) throw new Error("The task document changed. Reload it before reviewing the post.");
+        documentVersion = document.version;
+      }
+      const attachmentId = params.attachmentId ?? null;
+      let image;
+      if (attachmentId !== null) {
+        const attachments = await ctx.issues.listAttachments(issue.id, owner.companyId);
+        const attachment = attachments.find(candidate => candidate.id === attachmentId && candidate.issueId === issue.id);
+        if (!attachment || !taskImage(attachment)) {
+          throw new Error("Choose a PNG or JPEG attached to this task, up to 5 MiB.");
+        }
+        const content = await ctx.issues.getAttachmentContent(attachment.id, owner.companyId, { maxBytes: MAX_IMAGE_BYTES });
+        if (!content || content.attachmentId !== attachment.id || content.sha256 !== attachment.sha256) {
+          throw new Error("The task attachment changed. Choose it again before reviewing the post.");
+        }
+        image = { base64: content.contentBase64, mime: content.contentType, altText: params.altText };
+      }
+      return {
+        draft: parsePost({ commentary: params.commentary, image }),
+        image,
+        issueId: issue.id,
+        source: [issue.id, documentKey, documentVersion, attachmentId],
+      };
+    }
+
+    function taskImage(attachment: { contentType: string; byteSize: number }) {
+      return (attachment.contentType === "image/png" || attachment.contentType === "image/jpeg") &&
+        attachment.byteSize <= MAX_IMAGE_BYTES;
+    }
+
     async function resolveSecret(owner: Publisher, ref: unknown, configPath: string, label: string) {
       if (!ref || typeof ref !== "object" || !("type" in ref) || ref.type !== "secret_ref" ||
           !("secretId" in ref) || typeof ref.secretId !== "string") {
@@ -105,8 +161,7 @@ const plugin = definePlugin({
       }
     }
 
-    async function publisher(context: PluginPerformActionContext) {
-      const { owner, config } = await publisherConfig(context);
+    async function publisher({ owner, config }: Awaited<ReturnType<typeof publisherConfig>>) {
       const connection = await ctx.state.get(oauthStateKey(owner, "connection")) as Connection | null;
       let token: string;
       if (connection) {
@@ -193,33 +248,67 @@ const plugin = definePlugin({
         return { status: "connected", memberName: member.name, expiresAt };
       });
     });
-    ctx.actions.register("preview", async (params, context) => {
-      const draft = parsePost(params);
-      const account = await publisher(context);
+    ctx.actions.register("task-inputs", async (params, context) => {
+      const { owner } = await publisherConfig(context);
+      const issue = await task(owner, params.issueId);
+      const [documents, attachments, receipt] = await Promise.all([
+        ctx.issues.documents.list(issue.id, owner.companyId),
+        ctx.issues.listAttachments(issue.id, owner.companyId),
+        ctx.state.get(taskReceipt(owner, issue.id)),
+      ]);
+      return {
+        documents: documents.map(({ key, title }) => ({ key, title })),
+        attachments: attachments.filter(taskImage).map(({ id, originalFilename }) => ({ id, name: originalFilename })),
+        receipt,
+      };
+    });
+
+    ctx.actions.register("task-document", async (params, context) => {
+      const { owner } = await publisherConfig(context);
+      const issue = await task(owner, params.issueId);
+      return taskDocument(owner, issue.id, params.documentKey);
+    });
+
+    async function prepare(params: Record<string, unknown>, context: PluginPerformActionContext) {
+      const settings = await publisherConfig(context);
+      const taskInput = params.issueId === undefined ? undefined : await taskDraft(settings.owner, params);
+      const draft = taskInput?.draft ?? parsePost(params);
+      const account = await publisher(settings);
       const key = draftKey(account, draft);
+      const revision = taskInput ? `task-review:${digest(JSON.stringify([key.stateKey, taskInput.source]))}` : key.stateKey;
+      const scopedReview = { ...key, stateKey: revision };
+      return { account, draft, key, revision, scopedReview, taskInput };
+    }
+
+    ctx.actions.register("preview", async (params, context) => {
+      const { account, key, revision, scopedReview, taskInput } = await prepare(params, context);
       const lock = `${key.scopeId}:${key.stateKey}`;
       if (sending.has(lock)) throw new Error("This revision is already being processed.");
       sending.add(lock);
       try {
         const existing = await ctx.state.get(key) as PostState | null;
         if (!existing) await ctx.state.set(key, { status: "reviewed" });
-        return { revision: key.stateKey, member: account.member.name, status: existing?.status ?? "reviewed", url: existing?.url };
+        if (taskInput && (!existing || existing.status === "reviewed")) await ctx.state.set(scopedReview, true);
+        return { revision, member: account.member.name, status: existing?.status ?? "reviewed", url: existing?.url, image: taskInput?.image };
       } finally {
         sending.delete(lock);
       }
     });
 
     ctx.actions.register("publish", async (params, context) => {
-      const draft = parsePost(params);
-      const account = await publisher(context);
-      const key = draftKey(account, draft);
-      if (params.revision !== key.stateKey) throw new Error("Review this exact version and LinkedIn profile before publishing.");
+      const { account, draft, key, revision, scopedReview, taskInput } = await prepare(params, context);
+      if (params.revision !== revision || (taskInput && await ctx.state.get(scopedReview) !== true)) {
+        throw new Error("Review this exact version and LinkedIn profile before publishing.");
+      }
       const lock = `${key.scopeId}:${key.stateKey}`;
       if (sending.has(lock)) throw new Error("This publication is already in progress.");
       sending.add(lock);
       try {
         const previous = await ctx.state.get(key) as PostState | null;
-        if (previous?.status === "published") return { id: previous.id, url: previous.url };
+        if (previous?.status === "published") {
+          if (taskInput) await ctx.state.set(taskReceipt(account, taskInput.issueId), { url: previous.url });
+          return { id: previous.id, url: previous.url };
+        }
         if (!previous || previous.status !== "reviewed") {
           throw new Error("This revision cannot be submitted again. Check the LinkedIn profile for a previous publication.");
         }
@@ -239,6 +328,7 @@ const plugin = definePlugin({
           throw error;
         }
         await ctx.state.set(key, { status: "published", ...post });
+        if (taskInput) await ctx.state.set(taskReceipt(account, taskInput.issueId), { url: post.url });
         return post;
       } finally {
         sending.delete(lock);

@@ -28,7 +28,7 @@ async function setup(t, respond) {
     return "fixture-token";
   });
   await plugin.definition.setup(host.ctx);
-  return { calls, handle: (key, params, actor = owner) => host.performAction(key, params, actor) };
+  return { calls, ctx: host.ctx, handle: (key, params, actor = owner) => host.performAction(key, params, actor) };
 }
 
 test("only the configured human can preview, and changed drafts cannot publish", async t => {
@@ -78,6 +78,49 @@ test("an uncertain post is not retried", async t => {
   await assert.rejects(handle("publish", payload), /did not confirm/);
   assert.equal((await handle("preview", text)).status, "uncertain");
   await assert.rejects(handle("publish", payload), /cannot be submitted again/);
+  assert.equal(calls.filter(call => call.url === postsUrl).length, 1);
+});
+
+test("a task post uses its own reviewed document and image and retains its publication link", async t => {
+  const { calls, ctx, handle } = await setup(t, (url, init) => {
+    if (url === initUrl) return Response.json({ value: { image: "urn:li:image:fixture", uploadUrl } });
+    if (url === uploadUrl) return new Response(null, { status: 201 });
+    assert.equal(url, postsUrl);
+    assert.equal(JSON.parse(init.body).commentary, text.commentary);
+    return new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:456" } });
+  });
+  const issueId = "aaaaaaaa-1111-4111-8111-111111111111";
+  const otherIssue = "bbbbbbbb-1111-4111-8111-111111111111";
+  const attachment = { id: "image", issueId, contentType: png.mime, byteSize: 8, sha256: "test-hash", originalFilename: "preview.png" };
+  let latestRevisionId = "first";
+  t.mock.method(ctx.issues, "get", async (id, companyId) => ({ id, companyId }));
+  t.mock.method(ctx.issues.documents, "list", async () => [{ key: "draft", title: "LinkedIn draft" }]);
+  t.mock.method(ctx.issues.documents, "get", async () => ({ body: text.commentary, latestRevisionId }));
+  t.mock.method(ctx.issues, "listAttachments", async id => id === issueId ? [attachment] : []);
+  t.mock.method(ctx.issues, "getAttachmentContent", async () => ({
+    attachmentId: attachment.id, sha256: attachment.sha256, contentType: png.mime, contentBase64: png.base64,
+  }));
+  const inputs = await handle("task-inputs", { issueId });
+  assert.deepEqual(inputs.documents, [{ key: "draft", title: "LinkedIn draft" }]);
+  assert.deepEqual(inputs.attachments, [{ id: attachment.id, name: "preview.png" }]);
+  await assert.rejects(handle("task-inputs", { issueId }, { companyId: "company", actor: { type: "agent" } }), /signed-in/);
+  const document = await handle("task-document", { issueId, documentKey: "draft" });
+  const draft = { issueId, commentary: document.body, documentKey: "draft", documentVersion: document.version,
+    attachmentId: attachment.id, altText: png.altText };
+  await assert.rejects(handle("preview", { ...draft, issueId: otherIssue }), /attached to this task/);
+  const review = await handle("preview", draft);
+  assert.deepEqual(review.image, png);
+  assert.ok(calls.every(call => call.url === identityUrl));
+  latestRevisionId = "second";
+  await assert.rejects(handle("publish", { ...draft, revision: review.revision }), /task document changed/);
+  const fresh = { ...draft, documentVersion: (await handle("task-document", { issueId, documentKey: "draft" })).version };
+  await assert.rejects(handle("publish", { ...fresh, revision: review.revision }), /exact version/);
+  const next = await handle("preview", fresh);
+  const publish = { ...fresh, revision: next.revision };
+  const post = await handle("publish", publish);
+  assert.equal((await handle("task-inputs", { issueId })).receipt.url, post.url);
+  assert.equal((await handle("task-inputs", { issueId: otherIssue })).receipt, null);
+  assert.equal((await handle("publish", publish)).url, post.url);
   assert.equal(calls.filter(call => call.url === postsUrl).length, 1);
 });
 

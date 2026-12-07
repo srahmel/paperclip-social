@@ -40,6 +40,10 @@ In the plugin configuration, enter your **Authorized Paperclip user ID** and sel
 
 Draft composition is session-local. The plugin stores revision fingerprints and publication state, so an identical approved revision for the same company, publisher, and LinkedIn profile is submitted at most once after a confirmed or uncertain result. If the API does not confirm the result, check the LinkedIn profile before trying a new revision. The publishing action requires the configured human; agent calls are rejected. Any change to post text, image, alt text, or LinkedIn identity requires a fresh review.
 
-The screen supports the personal-profile publishing step. Copy a draft or download its image from the relevant Paperclip task before opening the composer. The plugin does not read feeds, send messages, or publish on a schedule.
+### Publish from a task
+
+Add the final post text to a task document and attach an optional PNG or JPEG to the same task. Open the task's **LinkedIn** tab, select the document and image, then review the public post. You can edit the text in the composer before review. **Approve and publish on LinkedIn** sends the reviewed version, and the task tab retains the LinkedIn link after publication. If the source document or attachment changes, review the updated version before publishing.
+
+The standalone composer remains available in **Paperclip Social**. The plugin does not read feeds, send messages, or publish on a schedule.
 
 LinkedIn references: [Share on LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin), [Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api), [Images API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api).

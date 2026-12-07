@@ -8,12 +8,16 @@ const secretRefSchema = {
 const manifest: PaperclipPluginManifestV1 = {
   id: "srahmel.paperclip-social",
   apiVersion: 1,
-  version: "0.2.1",
+  version: "0.3.0",
   displayName: "Paperclip Social",
   description: "Review and publish personal LinkedIn posts directly from Paperclip.",
   author: "Encurio",
   categories: ["connector"],
-  capabilities: ["http.outbound", "secrets.read-ref", "plugin.state.read", "plugin.state.write", "ui.page.register", "ui.sidebar.register"],
+  capabilities: [
+    "http.outbound", "secrets.read-ref", "plugin.state.read", "plugin.state.write",
+    "issues.read", "issue.documents.read", "issue.attachments.read",
+    "ui.page.register", "ui.sidebar.register", "ui.detailTab.register",
+  ],
   entrypoints: { worker: "./dist/worker.js", ui: "./dist/ui" },
   instanceConfigSchema: {
     type: "object",
@@ -55,6 +59,7 @@ const manifest: PaperclipPluginManifestV1 = {
     slots: [
       { type: "page", id: "social-page", routePath: "social", displayName: "Paperclip Social", exportName: "SocialPage" },
       { type: "sidebar", id: "social-link", displayName: "Paperclip Social", exportName: "SocialSidebar" },
+      { type: "detailTab", id: "linkedin-task", displayName: "LinkedIn", exportName: "LinkedInTaskTab", entityTypes: ["issue"] },
     ],
   },
 };

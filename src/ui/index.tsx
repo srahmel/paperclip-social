@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { useHostNavigation, usePluginAction, type PluginPageProps } from "@paperclipai/plugin-sdk/ui";
+import { useHostNavigation, usePluginAction, type PluginDetailTabProps, type PluginPageProps } from "@paperclipai/plugin-sdk/ui";
 
 type Review = {
   revision: string;
   member: string;
   status: "reviewed" | "sending" | "uncertain" | "published";
   url?: string;
+  image?: LocalImage & { altText: string };
 };
 
 type LocalImage = {
@@ -25,6 +26,16 @@ function readImage(file: File) {
 export function SocialPage({ context }: PluginPageProps) {
   return <Composer key={context.companyId ?? "global"} companyId={context.companyId} />;
 }
+
+export function LinkedInTaskTab({ context }: PluginDetailTabProps) {
+  return <Composer key={`${context.companyId}:${context.entityId}`} companyId={context.companyId} issueId={context.entityId} />;
+}
+
+type TaskInputs = {
+  documents: { key: string; title: string | null }[];
+  attachments: { id: string; name: string | null }[];
+  receipt: { url: string } | null;
+};
 
 type ConnectionStatus = {
   status: "unconfigured" | "disconnected" | "manual" | "connected" | "expired";
@@ -133,7 +144,10 @@ function PublisherSetup({ companyId }: { companyId: string }) {
   );
 }
 
-function Composer({ companyId }: { companyId?: string | null }) {
+function Composer({ companyId, issueId }: { companyId?: string | null; issueId?: string }) {
+  const navigation = useHostNavigation();
+  const loadInputs = usePluginAction("task-inputs");
+  const loadDocument = usePluginAction("task-document");
   const preview = usePluginAction("preview");
   const publish = usePluginAction("publish");
   const [text, setText] = useState("");
@@ -143,7 +157,24 @@ function Composer({ companyId }: { companyId?: string | null }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [published, setPublished] = useState<string>();
-  const payload = { companyId, commentary: text, ...(image && { image: { ...image, altText: alt } }) };
+  const [inputs, setInputs] = useState<TaskInputs>();
+  const [document, setDocument] = useState<{ key: string; version: string }>();
+  const [attachmentId, setAttachmentId] = useState("");
+  const initialized = useRef(false);
+  const payload = issueId ? {
+    companyId, issueId, commentary: text, documentKey: document?.key, documentVersion: document?.version,
+    attachmentId: attachmentId || undefined, altText: alt,
+  } : { companyId, commentary: text, ...(image && { image: { ...image, altText: alt } }) };
+
+  function refreshTaskInputs() {
+    return act(async () => setInputs(await loadInputs({ companyId, issueId }) as TaskInputs));
+  }
+
+  useEffect(() => {
+    if (!companyId || !issueId || initialized.current) return;
+    initialized.current = true;
+    void refreshTaskInputs();
+  }, [companyId, issueId]);
 
   async function act(operation: () => Promise<void>) {
     setMessage("");
@@ -182,50 +213,94 @@ function Composer({ companyId }: { companyId?: string | null }) {
     });
   }
 
+  function selectDocument(key: string) {
+    if (!key) {
+      setDocument(undefined);
+      return;
+    }
+    void act(async () => {
+      const { body, version } = await loadDocument({ companyId, issueId, documentKey: key }) as { body: string; version: string };
+      setDocument({ key, version });
+      setText(body);
+    });
+  }
+
   function publishPost() {
     if (review?.status !== "reviewed" || busy) return;
     void act(async () => {
       const result = await publish({ ...payload, revision: review.revision }) as { url: string };
       setPublished(result.url);
+      setInputs(current => current && { ...current, receipt: { url: result.url } });
       setReview({ ...review, status: "published" });
     });
   }
 
   if (!companyId) return <p>Choose a Paperclip company to open the LinkedIn publisher.</p>;
 
+  const previewImage = review?.image ?? (image && { ...image, altText: alt });
+  const needsAltText = Boolean((image || attachmentId) && !alt.trim());
   return (
-    <main className="mx-auto max-w-2xl space-y-5 p-6">
+    <section className="mx-auto max-w-2xl space-y-5 p-6">
       <div>
-        <h1 className="text-2xl font-semibold">Paperclip Social</h1>
+        <h1 className="text-2xl font-semibold">{issueId ? "Publish to LinkedIn" : "Paperclip Social"}</h1>
         <p className="text-muted-foreground">Review a public post for your personal LinkedIn profile.</p>
       </div>
-      <PublisherSetup companyId={companyId} />
+      {issueId ? (
+        <>
+          <a className="underline" {...navigation.linkProps("/social")}>Manage LinkedIn connection</a>
+          {inputs?.receipt?.url && !published && <p>Published from this task. <a className="underline" href={inputs.receipt.url} target="_blank" rel="noreferrer">Open LinkedIn post</a></p>}
+        </>
+      ) : <PublisherSetup companyId={companyId} />}
       {!review ? (
         <fieldset className="space-y-4" disabled={busy}>
+          {issueId && (
+            <div className="space-y-2">
+              <label className="block space-y-1">
+                <span>Task document</span>
+                <select className="block w-full rounded border bg-background p-2" value={document?.key ?? ""}
+                  disabled={!inputs} onChange={event => selectDocument(event.target.value)}>
+                  <option value="">Write or edit the post below</option>
+                  {inputs?.documents.map(({ key, title }) => <option key={key} value={key}>{title || key}</option>)}
+                </select>
+              </label>
+              {document && <button type="button" className="rounded border px-3 py-1" onClick={() => selectDocument(document.key)}>Reload task document</button>}
+              {!inputs && <button type="button" className="rounded border px-3 py-1" onClick={refreshTaskInputs}>Reload task sources</button>}
+            </div>
+          )}
           <label className="block space-y-1">
             <span>Post text</span>
             <textarea className="block w-full rounded border bg-background p-3" rows={9} maxLength={3000}
               value={text} onChange={event => setText(event.target.value)} />
           </label>
-          <label className="block space-y-1">
+          {issueId ? (
+            <label className="block space-y-1">
+              <span>Task image (optional, PNG or JPEG up to 5 MiB)</span>
+              <select className="block w-full rounded border bg-background p-2" value={attachmentId} disabled={!inputs}
+                onChange={event => { setAttachmentId(event.target.value); setAlt(""); }}>
+                <option value="">No image</option>
+                {inputs?.attachments.map(({ id, name }, index) => <option key={id} value={id}>{name || `Image ${index + 1}`}</option>)}
+              </select>
+            </label>
+          ) : <label className="block space-y-1">
             <span>Image (optional)</span>
             <input className="block" type="file" accept="image/png,image/jpeg" onChange={onImage} />
-          </label>
-          {image && (
+          </label>}
+          {(image || attachmentId) && (
             <label className="block space-y-1">
               <span>Image alt text</span>
               <input className="block w-full rounded border bg-background p-2" maxLength={300}
                 value={alt} onChange={event => setAlt(event.target.value)} />
             </label>
           )}
-          <button type="button" className="rounded border px-3 py-2" disabled={!text.trim() || Boolean(image && !alt.trim())}
+          <button type="button" className="rounded border px-3 py-2" disabled={!text.trim() || Array.from(text.trim()).length > 3000 || needsAltText || Boolean(issueId && !inputs)}
             onClick={reviewPost}>Review LinkedIn post</button>
+          {Array.from(text.trim()).length > 3000 && <p>Shorten the post to 3,000 characters to continue.</p>}
         </fieldset>
       ) : (
         <section className="space-y-4 rounded border p-4" aria-label="LinkedIn post preview">
           <h2 className="font-semibold">{review.member} · Public post</h2>
           <p className="whitespace-pre-wrap break-words">{text.trim()}</p>
-          {image && <img className="max-h-96 max-w-full" src={`data:${image.mime};base64,${image.base64}`} alt={alt.trim()} />}
+          {previewImage && <img className="max-h-96 max-w-full" src={`data:${previewImage.mime};base64,${previewImage.base64}`} alt={previewImage.altText.trim()} />}
           {review.status === "reviewed" && (
             <button type="button" className="rounded bg-primary px-3 py-2 text-primary-foreground" disabled={busy}
               onClick={publishPost}>Approve and publish on LinkedIn</button>
@@ -239,7 +314,7 @@ function Composer({ companyId }: { companyId?: string | null }) {
       {busy && <p role="status">Working…</p>}
       {message && <p role="alert">{message}</p>}
       {published && <p role="status">Published. <a className="underline" href={published} target="_blank" rel="noreferrer">Open LinkedIn post</a></p>}
-    </main>
+    </section>
   );
 }
 
