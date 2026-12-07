@@ -1,20 +1,14 @@
 import type { PaperclipPluginManifestV1 } from "@paperclipai/plugin-sdk";
 
 const secretRefSchema = {
-  type: "object",
+  type: "string",
   format: "secret-ref",
-  properties: {
-    type: { const: "secret_ref" },
-    secretId: { type: "string", format: "uuid" },
-    version: { anyOf: [{ const: "latest" }, { type: "integer", minimum: 1 }] },
-  },
-  required: ["type", "secretId"],
 };
 
 const manifest: PaperclipPluginManifestV1 = {
   id: "srahmel.paperclip-social",
   apiVersion: 1,
-  version: "0.2.0",
+  version: "0.2.1",
   displayName: "Paperclip Social",
   description: "Review and publish personal LinkedIn posts directly from Paperclip.",
   author: "Encurio",
