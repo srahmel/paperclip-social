@@ -46,7 +46,11 @@ Draft composition is session-local. The plugin stores revision fingerprints and 
 
 Enter the delegated agents under **Authorized publishing agents** in the company plugin configuration. In Paperclip **Connectors**, enable **Paperclip Social** for those same agents and allow **Publish task post to LinkedIn**. The plugin uses the profile already connected by the configured publisher.
 
-The agent checks out its assigned publication task, writes a dedicated task document containing only the public text, and attaches any image to that task. It invokes `srahmel.paperclip-social:publish-task-post` with `issueId`, `documentKey`, and, for an image, `attachmentId` and `altText`. The worker reads the task assets directly and publishes without a manual review interaction. The task tab retains the public link and the tool returns it to the agent. Use a separate document key for each distinct post; retries for a published document return the original link. An uncertain submission is held for verification.
+The agent checks out its assigned publication task, writes a dedicated task document containing only the public text, and attaches a PNG or JPEG to that task. It invokes `srahmel.paperclip-social:publish-task-post` with `issueId`, `documentKey`, `attachmentId`, and `altText`. The worker reads those task assets directly. Agent publishing requires an image by default. Turn off **Require an image for agent publications** to permit text-only agent posts. The task tab retains the public link and the tool returns it to the agent. Use a separate document key for each distinct post. Retries for a published document return the original link. An uncertain submission is held for verification.
+
+### Manage a published post
+
+The configured publisher can edit the text or confirm deletion of the recorded post from the LinkedIn task tab or its standalone publication confirmation. Paperclip uses the existing LinkedIn post ID. For older task publications, open the original on LinkedIn to read its text before entering a replacement. LinkedIn's text edit does not add or replace media. Publish a separately authorized replacement with the chosen task image when a post needs different media.
 
 #### Manual publishing
 

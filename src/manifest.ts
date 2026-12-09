@@ -9,8 +9,8 @@ export const publishTaskTool = {
     properties: {
       issueId: { type: "string", description: "ID of the publication task checked out by this run." },
       documentKey: { type: "string", description: "Key of the task document containing only the final public post text." },
-      attachmentId: { type: "string", description: "Optional ID of a PNG or JPEG attached to the same task." },
-      altText: { type: "string", description: "Required text alternative when publishing an image." },
+      attachmentId: { type: "string", description: "ID of the chosen PNG or JPEG attached to the same task. Required unless text-only agent publishing is enabled." },
+      altText: { type: "string", description: "Required text alternative for the chosen image." },
     },
     required: ["issueId", "documentKey"],
     additionalProperties: false,
@@ -25,7 +25,7 @@ const secretRefSchema = {
 const manifest: PaperclipPluginManifestV1 = {
   id: "srahmel.paperclip-social",
   apiVersion: 1,
-  version: "0.4.1",
+  version: "0.4.2",
   displayName: "Paperclip Social",
   description: "Review and publish personal LinkedIn posts directly from Paperclip.",
   author: "Encurio",
@@ -50,6 +50,12 @@ const manifest: PaperclipPluginManifestV1 = {
         type: "string",
         title: "Authorized publishing agents",
         description: "Comma-separated Paperclip agent IDs delegated to publish their assigned LinkedIn tasks using the connected profile.",
+      },
+      requireDelegatedImage: {
+        type: "boolean",
+        title: "Require an image for agent publications",
+        description: "Require the agent to select a task image and provide alt text before it publishes a post.",
+        default: true,
       },
       linkedinClientId: {
         type: "string",

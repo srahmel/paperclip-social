@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { createHash, randomBytes } from "node:crypto";
 import { definePlugin, runWorker } from "@paperclipai/plugin-sdk";
 import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
-import { createPost, getMember, MAX_IMAGE_BYTES, UncertainPublication, uploadImage, type Image } from "./linkedin.js";
+import { changePost, createPost, getMember, MAX_IMAGE_BYTES, publishedPostId, UncertainPublication, uploadImage, type Image } from "./linkedin.js";
 import { publishTaskTool } from "./manifest.js";
 import { authorizationLink, exchangeCode, openToken, refreshAccessToken, sealToken } from "./oauth.js";
 
@@ -44,6 +44,14 @@ type PostState = {
 
 type AgentPublication = { postKey: string; url?: string };
 
+type ManagedPost = {
+  publisherId: string;
+  memberUrn: string;
+  commentary?: string;
+  deleted?: boolean;
+  revision: string;
+};
+
 type Publisher = ReturnType<typeof requireUser>;
 type Connection = {
   expiresAt: number;
@@ -81,6 +89,26 @@ const plugin = definePlugin({
 
     function taskReceipt(owner: Publisher, issueId: string) {
       return { scopeKind: "company" as const, scopeId: owner.companyId, stateKey: `task:${issueId}:publication` };
+    }
+
+    function managedPostKey(owner: Publisher, id: string) {
+      return { scopeKind: "company" as const, scopeId: owner.companyId, stateKey: `managed-post:${id}` };
+    }
+
+    async function managementTarget(owner: Publisher, params: Record<string, unknown>) {
+      const id = publishedPostId(params.url);
+      if (!id) throw new Error("Choose a published LinkedIn post from Paperclip Social.");
+      if (params.issueId !== undefined) {
+        const issue = await task(owner, params.issueId);
+        const receipt = await ctx.state.get(taskReceipt(owner, issue.id)) as { url?: string } | null;
+        if (receipt?.url !== params.url) throw new Error("The task publication changed. Reload the task before continuing.");
+      }
+      const key = managedPostKey(owner, id);
+      const post = await ctx.state.get(key) as ManagedPost | null;
+      if ((!post && params.issueId === undefined) || (post && post.publisherId !== owner.userId)) {
+        throw new Error("This publication is unavailable to the configured Paperclip publisher.");
+      }
+      return { id, key, post, revision: post?.revision ?? digest(id) };
     }
 
     async function task(owner: Publisher, issueId: unknown) {
@@ -249,6 +277,10 @@ const plugin = definePlugin({
         throw error;
       }
       await ctx.state.set(key, { status: "published", ...post });
+      await ctx.state.set(managedPostKey(account, post.id), {
+        publisherId: account.userId, memberUrn: account.member.urn, commentary: draft.commentary,
+        revision: randomBytes(16).toString("hex"),
+      } satisfies ManagedPost);
       return post;
     }
 
@@ -281,11 +313,17 @@ const plugin = definePlugin({
           }
           const publishedUrl = reservation?.url ?? (prior?.status === "published" ? prior.url : undefined);
           if (publishedUrl && reservation) {
+            const publishedId = publishedPostId(publishedUrl);
+            const managed = publishedId ? await ctx.state.get(managedPostKey(owner, publishedId)) as ManagedPost | null : null;
+            if (managed?.deleted) throw new Error("This publication was deleted. Prepare a new task document for an explicitly requested replacement.");
             await ctx.state.set(publicationKey, { ...reservation, url: publishedUrl });
             await ctx.state.set(taskReceipt(owner, issue.id), { url: publishedUrl });
             return { content: `Already published on LinkedIn: ${publishedUrl}`, data: { url: publishedUrl } };
           }
           const { draft } = await taskDraft(owner, { ...params, documentVersion: document.version, commentary: document.body });
+          if (!draft.image && config.requireDelegatedImage !== false) {
+            throw new Error("Select a PNG or JPEG attached to this task and provide its alt text before publishing.");
+          }
           const account = await publisher({ owner, config });
           const key = draftKey(account, draft);
           const postLock = `${key.scopeId}:${key.stateKey}`;
@@ -403,6 +441,40 @@ const plugin = definePlugin({
       const { owner } = await publisherConfig(context);
       const issue = await task(owner, params.issueId);
       return taskDocument(owner, issue.id, params.documentKey);
+    });
+
+    ctx.actions.register("post-management", async (params, context) => {
+      const { owner } = await publisherConfig(context);
+      const { post, revision } = await managementTarget(owner, params);
+      return { revision, commentary: post?.commentary, deleted: post?.deleted === true };
+    });
+
+    ctx.actions.register("manage-published-post", async (params, context) => {
+      const settings = await publisherConfig(context);
+      const id = publishedPostId(params.url);
+      if (!id) throw new Error("Choose a published LinkedIn post from Paperclip Social.");
+      const lock = `${settings.owner.companyId}:manage:${id}`;
+      if (sending.has(lock)) throw new Error("This LinkedIn post is already being changed.");
+      sending.add(lock);
+      try {
+        const { key, post, revision } = await managementTarget(settings.owner, params);
+        if (post?.deleted) throw new Error("This LinkedIn post was already deleted.");
+        if (params.revision !== revision) throw new Error("The saved post changed. Open the post controls again.");
+        const deleting = params.operation === "delete" && params.confirmDelete === true;
+        if (!deleting && params.operation !== "edit") throw new Error("Confirm deletion or choose to edit the post text.");
+        const operation = deleting ? { delete: true as const } : { commentary: parsePost({ commentary: params.commentary }).commentary };
+        const account = await publisher(settings);
+        if (post && post.memberUrn !== account.member.urn) throw new Error("Reconnect the LinkedIn profile that published this post.");
+        await changePost(fetch, account.token, account.version, id, operation);
+        const updated: ManagedPost = {
+          publisherId: account.userId, memberUrn: account.member.urn, revision: randomBytes(16).toString("hex"),
+          ...(deleting ? { deleted: true } : { commentary: "commentary" in operation ? operation.commentary : undefined }),
+        };
+        await ctx.state.set(key, updated);
+        return { revision: updated.revision, commentary: updated.commentary, deleted: updated.deleted === true };
+      } finally {
+        sending.delete(lock);
+      }
     });
 
     async function prepare(params: Record<string, unknown>, context: PluginPerformActionContext) {

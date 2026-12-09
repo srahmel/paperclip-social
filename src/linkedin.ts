@@ -12,6 +12,11 @@ export type Image = {
 
 export class UncertainPublication extends Error {}
 
+export function publishedPostId(url: unknown) {
+  if (typeof url !== "string") return undefined;
+  return /^https:\/\/www\.linkedin\.com\/feed\/update\/(urn:li:(?:share|ugcPost):\d+)\/$/.exec(url)?.[1];
+}
+
 async function request(fetcher: typeof fetch, url: string, init: RequestInit = {}) {
   return fetcher(url, { ...init, redirect: "error", signal: AbortSignal.timeout(20_000) });
 }
@@ -95,4 +100,20 @@ export async function createPost(fetcher: typeof fetch, token: string, version: 
     throw new UncertainPublication("LinkedIn did not confirm a post ID. Check the profile before publishing again.");
   }
   return { id, url: `${uploadOrigin}/feed/update/${id}/` };
+}
+
+export async function changePost(fetcher: typeof fetch, token: string, version: string,
+  id: string, operation: { commentary: string } | { delete: true }) {
+  const deleting = "delete" in operation;
+  const headers = { ...linkedinHeaders(token, version), "X-RestLi-Method": deleting ? "DELETE" : "PARTIAL_UPDATE" };
+  let response: Response;
+  try {
+    response = await request(fetcher, `${api}/rest/posts/${encodeURIComponent(id)}`, {
+      method: deleting ? "DELETE" : "POST", headers,
+      ...(deleting ? {} : { body: JSON.stringify({ patch: { $set: { commentary: operation.commentary } } }) }),
+    });
+  } catch {
+    throw new Error("LinkedIn did not confirm the change. Check the original post before trying again.");
+  }
+  if (response.status !== 204) throw new Error(`LinkedIn did not confirm the change (HTTP ${response.status}). Check the original post.`);
 }

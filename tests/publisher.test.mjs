@@ -139,8 +139,12 @@ test("an unexpected upload address never receives the image or token", async t =
 test("a delegated agent publishes directly from its active task and reuses the saved receipt", async t => {
   let documentBody = text.commentary;
   const { calls, ctx, handle, tool } = await setup(t, (url, init) => {
+    if (url === initUrl) return Response.json({ value: { image: "urn:li:image:fixture", uploadUrl } });
+    if (url === uploadUrl) return new Response(null, { status: 201 });
     assert.equal(url, postsUrl);
-    assert.equal(JSON.parse(init.body).commentary, text.commentary);
+    const body = JSON.parse(init.body);
+    assert.equal(body.commentary, text.commentary);
+    assert.equal(body.content.media.id, "urn:li:image:fixture");
     return new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:789" } });
   }, { publisherAgentIds: "sina, klara" });
   const issueId = "aaaaaaaa-1111-4111-8111-111111111111";
@@ -149,11 +153,18 @@ test("a delegated agent publishes directly from its active task and reuses the s
     id, companyId, assigneeAgentId: "sina", status: "in_progress", checkoutRunId: "active-run",
   }) : null);
   t.mock.method(ctx.issues.documents, "get", async () => ({ body: documentBody, latestRevisionId: "first" }));
-  const params = { issueId, documentKey: "linkedin-post", commentary: "Ignored caller copy" };
+  const attachment = { id: "image", issueId, contentType: png.mime, byteSize: 8, sha256: "test-hash" };
+  t.mock.method(ctx.issues, "listAttachments", async () => [attachment]);
+  t.mock.method(ctx.issues, "getAttachmentContent", async () => ({
+    attachmentId: attachment.id, sha256: attachment.sha256, contentType: png.mime, contentBase64: png.base64,
+  }));
+  const draft = { issueId, documentKey: "linkedin-post", commentary: "Ignored caller copy" };
+  const params = { ...draft, attachmentId: attachment.id, altText: png.altText };
   assert.match((await tool(params, { ...run, agentId: "unlisted" })).error, /no LinkedIn publishing delegation/);
   assert.match((await tool(params, { ...run, agentId: "klara" })).error, /active checkout run/);
   assert.match((await tool(params, { ...run, runId: "wrong-run" })).error, /active checkout run/);
   assert.match((await tool(params, { ...run, companyId: "elsewhere" })).error, /unavailable/);
+  assert.match((await tool(draft, run)).error, /attached to this task/);
   assert.equal(calls.length, 0);
   const posted = await tool(params, run);
   assert.equal(posted.data.url, "https://www.linkedin.com/feed/update/urn:li:share:789/");
@@ -163,8 +174,37 @@ test("a delegated agent publishes directly from its active task and reuses the s
   assert.equal(calls.filter(call => call.url === postsUrl).length, 1);
 });
 
+test("the configured publisher can edit or delete a task's confirmed LinkedIn post", async t => {
+  const issueId = "aaaaaaaa-1111-4111-8111-111111111111";
+  const target = { issueId, url: "https://www.linkedin.com/feed/update/urn:li:share:789/" };
+  const { ctx, calls, handle } = await setup(t, (url, init) => {
+    assert.equal(url, `${postsUrl}/urn%3Ali%3Ashare%3A789`);
+    if (init.method === "POST") {
+      assert.equal(init.headers["X-RestLi-Method"], "PARTIAL_UPDATE");
+      assert.deepEqual(JSON.parse(init.body), { patch: { $set: { commentary: "Updated post" } } });
+    } else {
+      assert.equal(init.method, "DELETE");
+      assert.equal(init.headers["X-RestLi-Method"], "DELETE");
+    }
+    return new Response(null, { status: 204 });
+  });
+  t.mock.method(ctx.issues, "get", async (id, companyId) => ({ id, companyId }));
+  await ctx.state.set({ scopeKind: "company", scopeId: "company", stateKey: `task:${issueId}:publication` }, { url: target.url });
+  await assert.rejects(handle("post-management", { ...target, url: target.url.replace("789", "123") }), /publication changed/);
+  const original = await handle("post-management", target);
+  await assert.rejects(handle("manage-published-post", { ...target, revision: original.revision, operation: "delete" }), /Confirm deletion/);
+  assert.equal(calls.length, 0);
+  const edited = await handle("manage-published-post", { ...target, revision: original.revision, operation: "edit", commentary: "Updated post" });
+  assert.equal(edited.commentary, "Updated post");
+  await assert.rejects(handle("manage-published-post", { ...target, revision: original.revision, operation: "delete", confirmDelete: true }), /saved post changed/);
+  const deleted = await handle("manage-published-post", { ...target, revision: edited.revision, operation: "delete", confirmDelete: true });
+  assert.equal(deleted.deleted, true);
+  assert.equal((await handle("post-management", target)).deleted, true);
+  assert.equal(calls.filter(call => call.url !== identityUrl).length, 2);
+});
+
 test("an agent cannot retry an uncertain task publication by editing its text", async t => {
-  const { calls, ctx, tool } = await setup(t, () => { throw new Error("Network interrupted"); }, { publisherAgentIds: "sina" });
+  const { calls, ctx, tool } = await setup(t, () => { throw new Error("Network interrupted"); }, { publisherAgentIds: "sina", requireDelegatedImage: false });
   let body = text.commentary;
   const issueId = "aaaaaaaa-1111-4111-8111-111111111111";
   const run = { agentId: "sina", runId: "active-run", companyId: "company", projectId: "" };
@@ -184,6 +224,7 @@ test("the authorized publisher connects through the HTTPS Paperclip page and can
   const config = {
     publisherUserId: "publisher",
     publisherAgentIds: "sina",
+    requireDelegatedImage: false,
     linkedinClientId: "linkedin-app",
     linkedinClientSecret: tokenRef,
     linkedinRedirectUrl: redirectUri,
@@ -250,6 +291,7 @@ test("an assigned agent renews an expired LinkedIn token when the app received a
   const redirectUri = "https://paperclip.example.invalid/HUM/social";
   const host = createTestHarness({ manifest, config: {
     publisherUserId: "publisher", publisherAgentIds: "sina", linkedinClientId: "linkedin-app",
+    requireDelegatedImage: false,
     linkedinClientSecret: tokenRef, linkedinRedirectUrl: redirectUri,
   } });
   const key = { scopeKind: "company", scopeId: "company", stateKey: "oauth:connection:publisher" };

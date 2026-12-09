@@ -148,6 +148,93 @@ function PublisherSetup({ companyId }: { companyId: string }) {
   );
 }
 
+type PostManagement = { revision: string; commentary?: string; deleted: boolean };
+
+function PublishedPost({ companyId, issueId, url }: { companyId: string; issueId?: string; url: string }) {
+  const load = usePluginAction("post-management");
+  const manage = usePluginAction("manage-published-post");
+  const [mode, setMode] = useState<"edit" | "delete">();
+  const [post, setPost] = useState<PostManagement>();
+  const [commentary, setCommentary] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const target = { companyId, issueId, url };
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
+  useEffect(() => {
+    let active = true;
+    void loadRef.current({ companyId, issueId, url }).then(result => {
+      if (active && (result as PostManagement).deleted) setPost(result as PostManagement);
+    }).catch(() => {
+      // The explicit controls surface actionable errors.
+    });
+    return () => { active = false; };
+  }, [companyId, issueId, url]);
+
+  async function act(operation: () => Promise<void>) {
+    setBusy(true);
+    setMessage("");
+    try { await operation(); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "Could not manage the LinkedIn post."); }
+    finally { setBusy(false); }
+  }
+
+  function open(next: "edit" | "delete") {
+    void act(async () => {
+      const current = await load(target) as PostManagement;
+      setPost(current);
+      setCommentary(current.commentary ?? "");
+      setMode(next);
+    });
+  }
+
+  function save() {
+    if (!post || !mode || busy) return;
+    void act(async () => {
+      const updated = await manage({ ...target, revision: post.revision, operation: mode,
+        ...(mode === "delete" ? { confirmDelete: true } : { commentary }),
+      }) as PostManagement;
+      setPost(updated);
+      setMode(undefined);
+      setMessage(updated.deleted ? "LinkedIn post deleted." : "LinkedIn post text updated.");
+    });
+  }
+
+  if (post?.deleted) return <p role="status">LinkedIn post deleted.</p>;
+  return (
+    <section className="space-y-3 rounded border p-4" aria-label="Published LinkedIn post">
+      <a className="underline" href={url} target="_blank" rel="noreferrer">Open LinkedIn post</a>
+      {!mode ? (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="rounded border px-3 py-2" disabled={busy} onClick={() => open("edit")}>Edit post text</button>
+          <button type="button" className="rounded border px-3 py-2 text-destructive" disabled={busy} onClick={() => open("delete")}>Delete post</button>
+        </div>
+      ) : (
+        <fieldset className="space-y-3" disabled={busy}>
+          {mode === "edit" ? (
+            <label className="block space-y-1">
+              <span>New public post text</span>
+              {post?.commentary === undefined && <span className="block text-sm text-muted-foreground">Open the original post to read its current text.</span>}
+              <textarea className="block w-full rounded border bg-background p-3" rows={8} maxLength={3000}
+                value={commentary} onChange={event => setCommentary(event.target.value)} />
+            </label>
+          ) : <p>Delete this published post permanently from LinkedIn?</p>}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={`rounded border px-3 py-2 ${mode === "delete" ? "text-destructive" : ""}`}
+              disabled={mode === "edit" && !commentary.trim()} onClick={save}>
+              {mode === "delete" ? "Confirm deletion" : "Save text on LinkedIn"}
+            </button>
+            <button type="button" className="rounded border px-3 py-2" onClick={() => { setMode(undefined); setMessage(""); }}>Cancel</button>
+          </div>
+        </fieldset>
+      )}
+      {busy && <p role="status">Working…</p>}
+      {message && <p role="status">{message}</p>}
+    </section>
+  );
+}
+
 function Composer({ companyId, issueId }: { companyId?: string | null; issueId?: string }) {
   const navigation = useHostNavigation();
   const loadInputs = usePluginAction("task-inputs");
@@ -243,6 +330,7 @@ function Composer({ companyId, issueId }: { companyId?: string | null; issueId?:
 
   const previewImage = review?.image ?? (image && { ...image, altText: alt });
   const needsAltText = Boolean((image || attachmentId) && !alt.trim());
+  const publicationUrl = published ?? inputs?.receipt?.url;
   return (
     <section className="mx-auto max-w-2xl space-y-5 p-6">
       <div>
@@ -252,7 +340,6 @@ function Composer({ companyId, issueId }: { companyId?: string | null; issueId?:
       {issueId ? (
         <>
           <a className="underline" {...navigation.linkProps("/social")}>Manage LinkedIn connection</a>
-          {inputs?.receipt?.url && !published && <p>Published from this task. <a className="underline" href={inputs.receipt.url} target="_blank" rel="noreferrer">Open LinkedIn post</a></p>}
         </>
       ) : <PublisherSetup companyId={companyId} />}
       {!review ? (
@@ -317,7 +404,7 @@ function Composer({ companyId, issueId }: { companyId?: string | null; issueId?:
       )}
       {busy && <p role="status">Working…</p>}
       {message && <p role="alert">{message}</p>}
-      {published && <p role="status">Published. <a className="underline" href={published} target="_blank" rel="noreferrer">Open LinkedIn post</a></p>}
+      {publicationUrl && <PublishedPost key={publicationUrl} companyId={companyId} issueId={issueId} url={publicationUrl} />}
     </section>
   );
 }
