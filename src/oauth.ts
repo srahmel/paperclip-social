@@ -20,31 +20,52 @@ export function authorizationLink(client: OAuthClient, state: string) {
 }
 
 export async function exchangeCode(fetcher: typeof fetch, client: OAuthClient, code: string) {
+  return requestToken(fetcher, client, {
+    grant_type: "authorization_code", code, redirect_uri: client.redirectUri,
+  });
+}
+
+export async function refreshAccessToken(fetcher: typeof fetch, client: Omit<OAuthClient, "redirectUri">, refreshToken: string) {
+  return requestToken(fetcher, client, { grant_type: "refresh_token", refresh_token: refreshToken });
+}
+
+async function requestToken(fetcher: typeof fetch, client: Omit<OAuthClient, "redirectUri">, grant: Record<string, string>) {
   let response: Response;
   try {
     response = await fetcher(tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
-        grant_type: "authorization_code",
-        code,
+        ...grant,
         client_id: client.id,
         client_secret: client.secret,
-        redirect_uri: client.redirectUri,
       }),
       redirect: "error",
       signal: AbortSignal.timeout(20_000),
     });
   } catch {
-    throw new Error("Paperclip could not reach LinkedIn to complete sign-in. Start the connection again.");
+    throw new Error("Paperclip could not reach LinkedIn to obtain an access token.");
   }
-  if (!response.ok) throw new Error(`LinkedIn rejected sign-in (HTTP ${response.status}). Check the app credentials and registered redirect URL, then reconnect.`);
-  const body: { access_token?: unknown; expires_in?: unknown } | null = await response.json().catch(() => null);
+  if (!response.ok) {
+    const reconnect = response.status === 400 || response.status === 401 || response.status === 403;
+    throw new Error(`LinkedIn rejected the token request (HTTP ${response.status}).${reconnect ? " Reconnect under Publisher setup." : " Retry the connection check later."}`);
+  }
+  const body: { access_token?: unknown; expires_in?: unknown; refresh_token?: unknown; refresh_token_expires_in?: unknown } | null =
+    await response.json().catch(() => null);
   if (typeof body?.access_token !== "string" || !body.access_token || typeof body.expires_in !== "number" ||
       !Number.isSafeInteger(body.expires_in) || body.expires_in <= 0) {
     throw new Error("LinkedIn returned an incomplete access token. Start the connection again.");
   }
-  return { token: body.access_token, expiresAt: Date.now() + body.expires_in * 1000 };
+  const now = Date.now();
+  const refreshToken = typeof body.refresh_token === "string" && body.refresh_token ? body.refresh_token : undefined;
+  const refreshTtl = body.refresh_token_expires_in;
+  return {
+    token: body.access_token,
+    expiresAt: now + body.expires_in * 1000,
+    refreshToken,
+    refreshExpiresAt: typeof refreshTtl === "number" && Number.isSafeInteger(refreshTtl) && refreshTtl > 0
+      ? now + refreshTtl * 1000 : undefined,
+  };
 }
 
 type SealedToken = { iv: string; tag: string; ciphertext: string };

@@ -4,7 +4,7 @@ import { definePlugin, runWorker } from "@paperclipai/plugin-sdk";
 import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
 import { createPost, getMember, MAX_IMAGE_BYTES, UncertainPublication, uploadImage, type Image } from "./linkedin.js";
 import { publishTaskTool } from "./manifest.js";
-import { authorizationLink, exchangeCode, openToken, sealToken } from "./oauth.js";
+import { authorizationLink, exchangeCode, openToken, refreshAccessToken, sealToken } from "./oauth.js";
 
 function parsePost(params: Record<string, unknown>) {
   const commentary = typeof params.commentary === "string" ? params.commentary.trim() : "";
@@ -48,12 +48,19 @@ type Publisher = ReturnType<typeof requireUser>;
 type Connection = {
   expiresAt: number;
   memberName: string;
+  memberUrn?: string;
   clientId: string;
   value: ReturnType<typeof sealToken>;
+  refresh?: { value: ReturnType<typeof sealToken>; expiresAt: number };
 };
 
 function oauthStateKey(owner: Publisher, kind: "pending" | "connection") {
   return { scopeKind: "company" as const, scopeId: owner.companyId, stateKey: `oauth:${kind}:${owner.userId}` };
+}
+
+function oauthEncryptionContext({ userId, companyId }: Publisher, clientId: string) {
+  // Preserve the key context used to seal existing browser connections.
+  return JSON.stringify([{ userId, companyId }, clientId]);
 }
 
 function digest(value: string) {
@@ -168,15 +175,7 @@ const plugin = definePlugin({
       const connection = await ctx.state.get(oauthStateKey(owner, "connection")) as Connection | null;
       let token: string;
       if (connection) {
-        if (connection.expiresAt <= Date.now() || connection.clientId !== config.linkedinClientId) {
-          throw new Error("Your LinkedIn connection expired or its app changed. Reconnect under Publisher setup.");
-        }
-        const secret = await resolveSecret(owner, config.linkedinClientSecret, "linkedinClientSecret", "the LinkedIn Client Secret");
-        try {
-          token = openToken(connection.value, secret, JSON.stringify([owner, connection.clientId]));
-        } catch {
-          throw new Error("The LinkedIn app secret changed. Reconnect under Publisher setup.");
-        }
+        token = await withOAuthLock(owner, () => connectedToken(owner, config));
       } else {
         if (!config.linkedinToken) throw new Error("Connect LinkedIn under Publisher setup before reviewing a post.");
         token = await resolveSecret(owner, config.linkedinToken, "linkedinToken", "the LinkedIn access token");
@@ -187,6 +186,41 @@ const plugin = definePlugin({
       }
       const member = await getMember(fetch, token);
       return { ...owner, token, version, member };
+    }
+
+    function decryptConnection(value: Connection["value"], secret: string, context: string) {
+      try {
+        return openToken(value, secret, context);
+      } catch {
+        throw new Error("Paperclip could not decrypt the LinkedIn connection. Reconnect under Publisher setup.");
+      }
+    }
+
+    async function connectedToken(owner: Publisher, config: Record<string, unknown>) {
+      const key = oauthStateKey(owner, "connection");
+      const connection = await ctx.state.get(key) as Connection | null;
+      if (!connection || connection.clientId !== config.linkedinClientId) {
+        throw new Error("The LinkedIn app configuration changed. Reconnect under Publisher setup.");
+      }
+      const secret = await resolveSecret(owner, config.linkedinClientSecret, "linkedinClientSecret", "the LinkedIn Client Secret");
+      const context = oauthEncryptionContext(owner, connection.clientId);
+      if (connection.expiresAt > Date.now()) return decryptConnection(connection.value, secret, context);
+      if (!connection.refresh || connection.refresh.expiresAt <= Date.now() || !connection.memberUrn) {
+        throw new Error("The LinkedIn connection expired. Reconnect under Publisher setup.");
+      }
+      const refreshContext = `${context}:refresh`;
+      const refreshToken = decryptConnection(connection.refresh.value, secret, refreshContext);
+      const next = await refreshAccessToken(fetch, { id: connection.clientId, secret }, refreshToken);
+      const refresh = next.refreshToken || next.refreshExpiresAt !== undefined ? {
+        value: next.refreshToken ? sealToken(next.refreshToken, secret, refreshContext) : connection.refresh.value,
+        expiresAt: Math.min(next.refreshExpiresAt ?? connection.refresh.expiresAt, connection.refresh.expiresAt),
+      } : connection.refresh;
+      const member = await getMember(fetch, next.token);
+      if (member.urn !== connection.memberUrn) throw new Error("LinkedIn returned a different profile. Reconnect under Publisher setup.");
+      await ctx.state.set(key, {
+        ...connection, expiresAt: next.expiresAt, value: sealToken(next.token, secret, context), refresh, memberName: member.name,
+      } satisfies Connection);
+      return next.token;
     }
 
     function draftKey(account: Awaited<ReturnType<typeof publisher>>, draft: ReturnType<typeof parsePost>) {
@@ -286,8 +320,20 @@ const plugin = definePlugin({
       if (config.publisherUserId !== owner.userId) return { status: "unconfigured" };
       const connection = await ctx.state.get(oauthStateKey(owner, "connection")) as Connection | null;
       if (!connection) return { status: config.linkedinToken ? "manual" : "disconnected" };
-      if (connection.expiresAt <= Date.now() || connection.clientId !== config.linkedinClientId) return { status: "expired" };
-      return { status: "connected", memberName: connection.memberName, expiresAt: connection.expiresAt };
+      if (connection.clientId !== config.linkedinClientId) return { status: "expired" };
+      const refreshExpiresAt = connection.refresh?.expiresAt;
+      const canRefresh = Boolean(connection.memberUrn && refreshExpiresAt && refreshExpiresAt > Date.now());
+      if (connection.expiresAt <= Date.now() && !canRefresh) return { status: "expired" };
+      try {
+        const secret = await resolveSecret(owner, config.linkedinClientSecret, "linkedinClientSecret", "the LinkedIn Client Secret");
+        const context = oauthEncryptionContext(owner, connection.clientId);
+        if (connection.expiresAt > Date.now()) decryptConnection(connection.value, secret, context);
+        else if (connection.refresh) decryptConnection(connection.refresh.value, secret, `${context}:refresh`);
+      } catch {
+        return { status: "expired" };
+      }
+      return { status: "connected", memberName: connection.memberName, expiresAt: connection.expiresAt,
+        refreshExpiresAt: canRefresh ? refreshExpiresAt : undefined };
     });
     ctx.actions.register("linkedin-oauth-start", async (params, context) => {
       const { owner, config } = await publisherConfig(context);
@@ -321,15 +367,21 @@ const plugin = definePlugin({
           throw new Error("This LinkedIn sign-in expired or was already used. Start the connection again.");
         }
         await ctx.state.delete(key);
-        const { token, expiresAt } = await exchangeCode(fetch, client, code);
+        const { token, expiresAt, refreshToken, refreshExpiresAt } = await exchangeCode(fetch, client, code);
         const member = await getMember(fetch, token);
+        const context = oauthEncryptionContext(owner, client.id);
+        const refresh = refreshToken && refreshExpiresAt ? {
+          value: sealToken(refreshToken, client.secret, `${context}:refresh`), expiresAt: refreshExpiresAt,
+        } : undefined;
         await ctx.state.set(oauthStateKey(owner, "connection"), {
           clientId: client.id,
           expiresAt,
           memberName: member.name,
-          value: sealToken(token, client.secret, JSON.stringify([owner, client.id])),
+          memberUrn: member.urn,
+          value: sealToken(token, client.secret, context),
+          ...(refresh && { refresh }),
         } satisfies Connection);
-        return { status: "connected", memberName: member.name, expiresAt };
+        return { status: "connected", memberName: member.name, expiresAt, refreshExpiresAt: refresh?.expiresAt };
       });
     });
     ctx.actions.register("task-inputs", async (params, context) => {

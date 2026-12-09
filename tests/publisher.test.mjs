@@ -183,6 +183,7 @@ test("the authorized publisher connects through the HTTPS Paperclip page and can
   const redirectUri = "https://paperclip.example.invalid/HUM/social";
   const config = {
     publisherUserId: "publisher",
+    publisherAgentIds: "sina",
     linkedinClientId: "linkedin-app",
     linkedinClientSecret: tokenRef,
     linkedinRedirectUrl: redirectUri,
@@ -234,4 +235,58 @@ test("the authorized publisher connects through the HTTPS Paperclip page and can
   assert.equal((await action("linkedin-connection")).status, "connected");
   const preview = await action("preview", text);
   assert.match((await action("publish", { ...text, revision: preview.revision })).url, /share:456/);
+  const issueId = "aaaaaaaa-1111-4111-8111-111111111111";
+  const run = { agentId: "sina", runId: "active-run", companyId: "company", projectId: "" };
+  t.mock.method(host.ctx.issues, "get", async (id, companyId) => ({
+    id, companyId, assigneeAgentId: run.agentId, status: "in_progress", executionRunId: run.runId,
+  }));
+  t.mock.method(host.ctx.issues.documents, "get", async () => ({ body: "A different post from the assigned agent" }));
+  const delegated = await host.executeTool("publish-task-post", { issueId, documentKey: "linkedin-post" }, run);
+  assert.match(delegated.data?.url ?? delegated.error, /share:456/);
+  assert.equal(exchanges, 1);
+});
+
+test("an assigned agent renews an expired LinkedIn token when the app received a refresh token", async t => {
+  const redirectUri = "https://paperclip.example.invalid/HUM/social";
+  const host = createTestHarness({ manifest, config: {
+    publisherUserId: "publisher", publisherAgentIds: "sina", linkedinClientId: "linkedin-app",
+    linkedinClientSecret: tokenRef, linkedinRedirectUrl: redirectUri,
+  } });
+  const key = { scopeKind: "company", scopeId: "company", stateKey: "oauth:connection:publisher" };
+  const issueId = "aaaaaaaa-1111-4111-8111-111111111111";
+  const run = { agentId: "sina", runId: "active-run", companyId: "company", projectId: "" };
+  let renewals = 0;
+  t.mock.method(host.ctx.secrets, "resolve", async () => "fixture-client-secret");
+  t.mock.method(host.ctx.issues, "get", async (id, companyId) => ({
+    id, companyId, assigneeAgentId: run.agentId, status: "in_progress", checkoutRunId: run.runId,
+  }));
+  t.mock.method(host.ctx.issues.documents, "get", async () => ({ body: "Public content" }));
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "https://www.linkedin.com/oauth/v2/accessToken") {
+      if (init.body.get("grant_type") === "authorization_code") {
+        return Response.json({ access_token: "initial-access-token", expires_in: 600, refresh_token: "fixture-renewal-token", refresh_token_expires_in: 3600 });
+      }
+      assert.equal(init.body.get("grant_type"), "refresh_token");
+      assert.equal(init.body.get("refresh_token"), "fixture-renewal-token");
+      renewals++;
+      return Response.json({ access_token: "renewed-access-token", expires_in: 700 });
+    }
+    if (url === identityUrl) return Response.json({ sub: "member", name: "Example Member" });
+    assert.equal(url, postsUrl);
+    assert.equal(init.headers.Authorization, "Bearer renewed-access-token");
+    return new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:789" } });
+  });
+  await plugin.definition.setup(host.ctx);
+  const begin = await host.performAction("linkedin-oauth-start", { pageUrl: redirectUri }, owner);
+  await host.performAction("linkedin-oauth-complete", {
+    state: new URL(begin.url).searchParams.get("state"), code: "fixture-code", pageUrl: redirectUri,
+  }, owner);
+  const connection = host.getState(key);
+  assert.ok(connection.refresh.value.ciphertext);
+  assert.equal(JSON.stringify(connection).includes("fixture-renewal-token"), false);
+  await host.ctx.state.set(key, { ...connection, expiresAt: 0 });
+  const result = await host.executeTool("publish-task-post", { issueId, documentKey: "linkedin-post" }, run);
+  assert.match(result.data?.url ?? result.error, /share:789/);
+  assert.equal(renewals, 1);
+  assert.ok(host.getState(key).expiresAt > Date.now());
 });

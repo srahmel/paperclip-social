@@ -21,7 +21,7 @@ Install the built repository directory in Paperclip’s Plugin Manager using its
 3. Store the LinkedIn Client Secret under **Paperclip → Secrets** in the company that will publish. In the plugin's company configuration, select that secret and enter your **LinkedIn Client ID**, the same **LinkedIn redirect URL**, and your **Authorized Paperclip user ID**. The **Show my Paperclip user ID** button displays the latter.
 4. Return to **Publisher setup** on the same HTTPS address and choose **Connect LinkedIn**. Authorize your own app from the personal profile that should publish. Paperclip exchanges the code directly with LinkedIn and displays the linked profile and expiry date.
 
-Paperclip keeps the access token encrypted in company-scoped plugin storage. The encryption key is derived from the app secret in Paperclip Secrets and is scoped to the publisher and app. Choose **Reconnect LinkedIn** after expiration or after replacing the app's client secret. The plugin does not request automatic refresh tokens.
+Paperclip keeps OAuth tokens encrypted in company-scoped plugin storage. The encryption key is derived from the app secret in Paperclip Secrets and is scoped to the publisher and app. If LinkedIn issues a programmatic refresh token and expiry, the plugin renews the access token on demand and verifies that the renewed token belongs to the same personal profile. **Publisher setup** displays the date after which a new browser connection will be needed. Apps without programmatic refresh must reconnect after access-token expiration. Reconnect also after replacing the app's client secret or revoking access on LinkedIn.
 
 ### Publish
 

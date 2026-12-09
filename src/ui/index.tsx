@@ -41,6 +41,7 @@ type ConnectionStatus = {
   status: "unconfigured" | "disconnected" | "manual" | "connected" | "expired";
   memberName?: string;
   expiresAt?: number;
+  refreshExpiresAt?: number;
 };
 
 function PublisherSetup({ companyId }: { companyId: string }) {
@@ -137,7 +138,9 @@ function PublisherSetup({ companyId }: { companyId: string }) {
       {userId && <p><code>{userId}</code></p>}
       {message && <p role="alert">{message}</p>}
       {busy && <p role="status">Checking LinkedIn setup…</p>}
-      {connection?.status === "connected" && <p role="status">Connected as {connection.memberName}. Reconnect by {new Date(connection.expiresAt!).toLocaleDateString()}.</p>}
+      {connection?.status === "connected" && <p role="status">Connected as {connection.memberName}. {connection.refreshExpiresAt
+        ? `Automatic renewal available until ${new Date(connection.refreshExpiresAt).toLocaleDateString()}.`
+        : `Reconnect by ${new Date(connection.expiresAt!).toLocaleDateString()}.`}</p>}
       {connection?.status === "expired" && <p role="status">The LinkedIn connection expired or its app changed. Reconnect to publish.</p>}
       {connection?.status === "manual" && <p role="status">Using a manually configured LinkedIn token.</p>}
     </details>
