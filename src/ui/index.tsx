@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useHostNavigation, usePluginAction, type PluginDetailTabProps, type PluginPageProps } from "@paperclipai/plugin-sdk/ui";
+import { useCoordinatorSidebarLink } from "./coordinator-sidebar-link.js";
 
 type Review = {
   revision: string;
@@ -320,6 +321,14 @@ function Composer({ companyId, issueId }: { companyId?: string | null; issueId?:
     </section>
   );
 }
+
+const coordinatorLabel = () => "Paperclip Social";
+
+export function CoordinatorSocialLink() {
+  useCoordinatorSidebarLink("/social", coordinatorLabel, "M4 5h16v12H9l-5 4V5ZM8 9h8M8 13h5");
+  return null;
+}
+
 
 export function SocialSidebar() {
   const navigation = useHostNavigation();
