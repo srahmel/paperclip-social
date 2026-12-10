@@ -48,7 +48,7 @@ async function requestToken(fetcher: typeof fetch, client: Omit<OAuthClient, "re
   }
   if (!response.ok) {
     const reconnect = response.status === 400 || response.status === 401 || response.status === 403;
-    throw new Error(`LinkedIn rejected the token request (HTTP ${response.status}).${reconnect ? " Reconnect under Publisher setup." : " Retry the connection check later."}`);
+    throw new Error(`LinkedIn rejected the token request (HTTP ${response.status}).${reconnect ? " Reconnect under Company settings → Paperclip Social." : " Retry the connection check later."}`);
   }
   const body: { access_token?: unknown; expires_in?: unknown; refresh_token?: unknown; refresh_token_expires_in?: unknown } | null =
     await response.json().catch(() => null);

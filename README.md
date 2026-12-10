@@ -10,22 +10,24 @@ npm run typecheck
 npm test
 ```
 
-Install the built repository directory in Paperclip’s Plugin Manager using its absolute path on the Paperclip server. The build includes the worker, manifest, and plugin page. Installation and account authorization are separate steps.
+Install the built repository directory in Paperclip’s Plugin Manager using its absolute path on the Paperclip server. The build includes the worker, manifest, the company settings page, and the task tab. Installation and account authorization are separate steps.
 
 ## Connect a personal LinkedIn profile
 
 ### Connect from Paperclip
 
 1. Open [LinkedIn My Apps](https://www.linkedin.com/developers/apps) and enable **Share on LinkedIn** and **Sign In with LinkedIn using OpenID Connect** for your app. Paperclip requests `w_member_social`, `openid`, and `profile`.
-2. Open **Paperclip Social → Publisher setup** from the HTTPS address you use on your phone. Copy the full **LinkedIn redirect URL** shown there into **Auth → OAuth 2.0 settings → Authorized redirect URLs for your app** in your LinkedIn app. The address must be reachable by your browser after sign-in. A private Tailscale address works for a browser that can reach it. LinkedIn redirects the browser.
+2. Open **Company settings → Paperclip Social** from the HTTPS address you use on your phone. Copy the full **LinkedIn redirect URL** shown there into **Auth → OAuth 2.0 settings → Authorized redirect URLs for your app** in your LinkedIn app. The address must be reachable by your browser after sign-in. A private Tailscale address works for a browser that can reach it. LinkedIn redirects the browser.
 3. Store the LinkedIn Client Secret under **Paperclip → Secrets** in the company that will publish. In the plugin's company configuration, select that secret and enter your **LinkedIn Client ID**, the same **LinkedIn redirect URL**, and your **Authorized Paperclip user ID**. The **Show my Paperclip user ID** button displays the latter.
-4. Return to **Publisher setup** on the same HTTPS address and choose **Connect LinkedIn**. Authorize your own app from the personal profile that should publish. Paperclip exchanges the code directly with LinkedIn and displays the linked profile and expiry date.
+4. Return to **Company settings → Paperclip Social** on the same HTTPS address and choose **Connect LinkedIn**. Authorize your own app from the personal profile that should publish. Paperclip exchanges the code directly with LinkedIn and displays the linked profile and expiry date.
 
-Paperclip keeps OAuth tokens encrypted in company-scoped plugin storage. The encryption key is derived from the app secret in Paperclip Secrets and is scoped to the publisher and app. If LinkedIn issues a programmatic refresh token and expiry, the plugin renews the access token on demand and verifies that the renewed token belongs to the same personal profile. **Publisher setup** displays the date after which a new browser connection will be needed. Apps without programmatic refresh must reconnect after access-token expiration. Reconnect also after replacing the app's client secret or revoking access on LinkedIn.
+Paperclip keeps OAuth tokens encrypted in company-scoped plugin storage. The encryption key is derived from the app secret in Paperclip Secrets and is scoped to the publisher and app. If LinkedIn issues a programmatic refresh token and expiry, the plugin renews the access token on demand and verifies that the renewed token belongs to the same personal profile. The settings page displays the date after which a new browser connection will be needed. Apps without programmatic refresh must reconnect after access-token expiration. Reconnect also after replacing the app's client secret or revoking access on LinkedIn.
 
 ### Publish
 
-Paste a draft in **Paperclip Social** and optionally add a PNG or JPEG up to 5 MiB and alt text. Choose **Review LinkedIn post** to check the destination profile and exact preview. **Approve and publish on LinkedIn** sends the public post. Paperclip displays the link after LinkedIn confirms publication.
+Agents listed under **Authorized publishing agents** publish their assigned, checked-out publication task with the `publish-task-post` tool: the final post text comes from a task document and the image from a task attachment. To review and publish a task yourself, open the task's **LinkedIn** tab. There is no free-form composer.
+
+Redirect URLs registered earlier as `/<company>/social` keep working: that route completes the LinkedIn sign-in and otherwise forwards to the settings page. Connect LinkedIn can be started from the settings page as long as it is opened on the redirect URL's origin.
 
 ### Use the local sign-in helper
 

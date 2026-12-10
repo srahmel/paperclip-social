@@ -173,15 +173,18 @@ const plugin = definePlugin({
       });
     }
 
-    async function oauthClient(owner: Publisher, config: Record<string, unknown>, pageUrl: unknown) {
+    // Sign-in may start from any Paperclip page on the redirect URL's origin; LinkedIn
+    // must return to the exact registered redirect URL.
+    async function oauthClient(owner: Publisher, config: Record<string, unknown>, pageUrl: unknown, exact: boolean) {
       const id = typeof config.linkedinClientId === "string" ? config.linkedinClientId.trim() : "";
       const redirectUri = typeof config.linkedinRedirectUrl === "string" ? config.linkedinRedirectUrl.trim() : "";
       const redirect = URL.parse(redirectUri);
       if (!id || !redirect || redirect.protocol !== "https:" || redirect.username || redirect.password ||
           redirect.search || redirect.hash || !redirect.pathname.endsWith("/social")) {
-        throw new Error("Configure the LinkedIn Client ID and HTTPS redirect URL shown under Publisher setup.");
+        throw new Error("Configure the LinkedIn Client ID and HTTPS redirect URL shown under Company settings → Paperclip Social.");
       }
-      if (pageUrl !== redirectUri) {
+      const page = typeof pageUrl === "string" ? URL.parse(pageUrl) : null;
+      if (exact ? pageUrl !== redirectUri : page?.origin !== redirect.origin) {
         throw new Error("Open Paperclip Social from the exact HTTPS address registered as your LinkedIn redirect URL.");
       }
       const secret = await resolveSecret(owner, config.linkedinClientSecret, "linkedinClientSecret", "the LinkedIn Client Secret");
@@ -205,7 +208,7 @@ const plugin = definePlugin({
       if (connection) {
         token = await withOAuthLock(owner, () => connectedToken(owner, config));
       } else {
-        if (!config.linkedinToken) throw new Error("Connect LinkedIn under Publisher setup before reviewing a post.");
+        if (!config.linkedinToken) throw new Error("Connect LinkedIn under Company settings → Paperclip Social before reviewing a post.");
         token = await resolveSecret(owner, config.linkedinToken, "linkedinToken", "the LinkedIn access token");
       }
       const version = config.linkedinApiVersion ?? "202608";
@@ -220,7 +223,7 @@ const plugin = definePlugin({
       try {
         return openToken(value, secret, context);
       } catch {
-        throw new Error("Paperclip could not decrypt the LinkedIn connection. Reconnect under Publisher setup.");
+        throw new Error("Paperclip could not decrypt the LinkedIn connection. Reconnect under Company settings → Paperclip Social.");
       }
     }
 
@@ -228,13 +231,13 @@ const plugin = definePlugin({
       const key = oauthStateKey(owner, "connection");
       const connection = await ctx.state.get(key) as Connection | null;
       if (!connection || connection.clientId !== config.linkedinClientId) {
-        throw new Error("The LinkedIn app configuration changed. Reconnect under Publisher setup.");
+        throw new Error("The LinkedIn app configuration changed. Reconnect under Company settings → Paperclip Social.");
       }
       const secret = await resolveSecret(owner, config.linkedinClientSecret, "linkedinClientSecret", "the LinkedIn Client Secret");
       const context = oauthEncryptionContext(owner, connection.clientId);
       if (connection.expiresAt > Date.now()) return decryptConnection(connection.value, secret, context);
       if (!connection.refresh || connection.refresh.expiresAt <= Date.now() || !connection.memberUrn) {
-        throw new Error("The LinkedIn connection expired. Reconnect under Publisher setup.");
+        throw new Error("The LinkedIn connection expired. Reconnect under Company settings → Paperclip Social.");
       }
       const refreshContext = `${context}:refresh`;
       const refreshToken = decryptConnection(connection.refresh.value, secret, refreshContext);
@@ -244,7 +247,7 @@ const plugin = definePlugin({
         expiresAt: Math.min(next.refreshExpiresAt ?? connection.refresh.expiresAt, connection.refresh.expiresAt),
       } : connection.refresh;
       const member = await getMember(fetch, next.token);
-      if (member.urn !== connection.memberUrn) throw new Error("LinkedIn returned a different profile. Reconnect under Publisher setup.");
+      if (member.urn !== connection.memberUrn) throw new Error("LinkedIn returned a different profile. Reconnect under Company settings → Paperclip Social.");
       await ctx.state.set(key, {
         ...connection, expiresAt: next.expiresAt, value: sealToken(next.token, secret, context), refresh, memberName: member.name,
       } satisfies Connection);
@@ -376,7 +379,7 @@ const plugin = definePlugin({
     ctx.actions.register("linkedin-oauth-start", async (params, context) => {
       const { owner, config } = await publisherConfig(context);
       return withOAuthLock(owner, async () => {
-        const client = await oauthClient(owner, config, params.pageUrl);
+        const client = await oauthClient(owner, config, params.pageUrl, false);
         const state = randomBytes(32).toString("base64url");
         await ctx.state.set(oauthStateKey(owner, "pending"), {
           stateHash: digest(state),
@@ -395,7 +398,7 @@ const plugin = definePlugin({
       }
       const { code, state } = params;
       return withOAuthLock(owner, async () => {
-        const client = await oauthClient(owner, config, params.pageUrl);
+        const client = await oauthClient(owner, config, params.pageUrl, true);
         const key = oauthStateKey(owner, "pending");
         const pending = await ctx.state.get(key) as {
           stateHash: string; clientId: string; redirectUri: string; expiresAt: number;

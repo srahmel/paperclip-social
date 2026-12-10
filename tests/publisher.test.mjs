@@ -257,6 +257,14 @@ test("the authorized publisher connects through the HTTPS Paperclip page and can
     companyId: "company", actor: { type: "agent" },
   }), /signed-in/);
   await assert.rejects(action("linkedin-oauth-start", { pageUrl: "https://wrong.example.invalid/HUM/social" }), /exact HTTPS/);
+  const fromSettings = new URL((await action("linkedin-oauth-start", {
+    pageUrl: "https://paperclip.example.invalid/HUM/company/settings/social",
+  })).url);
+  assert.equal(fromSettings.searchParams.get("redirect_uri"), redirectUri);
+  await assert.rejects(action("linkedin-oauth-complete", {
+    state: fromSettings.searchParams.get("state"), code: "fixture-code",
+    pageUrl: "https://paperclip.example.invalid/HUM/company/settings/social",
+  }), /exact HTTPS/);
   const link = new URL((await action("linkedin-oauth-start", { pageUrl: redirectUri })).url);
   assert.equal(link.origin, "https://www.linkedin.com");
   assert.equal(link.searchParams.get("redirect_uri"), redirectUri);

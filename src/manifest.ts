@@ -25,16 +25,15 @@ const secretRefSchema = {
 const manifest: PaperclipPluginManifestV1 = {
   id: "srahmel.paperclip-social",
   apiVersion: 1,
-  version: "0.4.2",
+  version: "0.5.0",
   displayName: "Paperclip Social",
-  description: "Review and publish personal LinkedIn posts directly from Paperclip.",
+  description: "Let authorized agents publish their LinkedIn publication tasks to a connected personal profile.",
   author: "Encurio",
   categories: ["connector"],
   capabilities: [
     "http.outbound", "secrets.read-ref", "plugin.state.read", "plugin.state.write",
     "issues.read", "issue.documents.read", "issue.attachments.read", "agent.tools.register",
-    "ui.page.register", "ui.sidebar.register", "ui.detailTab.register",
-    "ui.action.register",
+    "ui.page.register", "ui.detailTab.register", "instance.settings.register",
   ],
   entrypoints: { worker: "./dist/worker.js", ui: "./dist/ui" },
   tools: [publishTaskTool],
@@ -44,7 +43,7 @@ const manifest: PaperclipPluginManifestV1 = {
       publisherUserId: {
         type: "string",
         title: "Authorized Paperclip user ID",
-        description: "In the same company, open Paperclip Social → Publisher setup and choose Show my Paperclip user ID. Use the ID shown there.",
+        description: "In the same company, open Company settings → Paperclip Social and choose Show my Paperclip user ID. Use the ID shown there.",
       },
       publisherAgentIds: {
         type: "string",
@@ -70,12 +69,12 @@ const manifest: PaperclipPluginManifestV1 = {
       linkedinRedirectUrl: {
         type: "string",
         title: "LinkedIn redirect URL",
-        description: "Copy the HTTPS redirect URL shown under Paperclip Social → Publisher setup. Register the same URL on your LinkedIn app's Auth tab.",
+        description: "Copy the HTTPS redirect URL shown under Company settings → Paperclip Social. Register the same URL on your LinkedIn app's Auth tab.",
       },
       linkedinToken: {
         ...secretRefSchema,
         title: "LinkedIn access token secret (manual setup)",
-        description: "Optional legacy setup for an existing member access token. Use Connect LinkedIn under Publisher setup for browser sign-in.",
+        description: "Optional legacy setup for an existing member access token. Use Connect LinkedIn under Company settings → Paperclip Social for browser sign-in.",
       },
       linkedinApiVersion: {
         type: "string",
@@ -87,9 +86,9 @@ const manifest: PaperclipPluginManifestV1 = {
   },
   ui: {
     slots: [
+      { type: "companySettingsPage", id: "social-settings", routePath: "social", displayName: "Paperclip Social", exportName: "SocialSettingsPage" },
+      // Kept only as the OAuth return target for redirect URLs registered as /:companyPrefix/social.
       { type: "page", id: "social-page", routePath: "social", displayName: "Paperclip Social", exportName: "SocialPage" },
-      { type: "sidebar", id: "social-link", displayName: "Paperclip Social", exportName: "SocialSidebar" },
-      { type: "appShellOverlay", id: "coordinator-social-link", displayName: "Paperclip Social", exportName: "CoordinatorSocialLink" },
       { type: "detailTab", id: "linkedin-task", displayName: "LinkedIn", exportName: "LinkedInTaskTab", entityTypes: ["issue"] },
     ],
   },
